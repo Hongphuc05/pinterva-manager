@@ -387,3 +387,66 @@ def test_the_asset_proxy_keeps_recent_images_instead_of_asking_printerval_again(
     first, second = client.get(url), client.get(url)
     assert first.content == second.content == b"thumb" and second.headers["content-type"] == "image/png"
     assert len(calls) == 1
+
+
+def _wrap(source: str, size: str = "960x960") -> str:
+    """Printerval's CDN URL for an outside image: the source's bytes XORed with 120, as hex."""
+    return f"https://cdn-printerval.prtvstatic.com/unsafe/{size}/asset/" + bytes(b ^ 120 for b in source.encode()).hex()
+
+
+def test_a_wrapped_source_is_decoded_from_printervals_cdn_url():
+    from app.application.sanitization import wrapped_source_url
+
+    real = ("https://cdn-printerval.prtvstatic.com/unsafe/960x960/asset/11561d0c0b010b0c190c111b561b1715574e4948414a4e4a4e57"
+            "0a571114574f4b4f1d414857404f4e4a4b4c4f4e4a4f571114271e0d1414001e0d141456404f4e4a4b4c4f4e4a4f274c080c135612081f")
+    assert wrapped_source_url(real) == "https://i.etsystatic.com/61092626/r/il/737e90/8762347627/il_fullxfull.8762347627_4ptk.jpg"
+    assert wrapped_source_url("https://cdn-printerval.prtvstatic.com/unsafe/540x540/asset.prtvstatic.com/2026/a.jpg") is None
+    assert wrapped_source_url(_wrap("i.etsystatic.com/x.jpg").replace("prtvstatic.com", "evil.test")) is None
+    assert wrapped_source_url("https://cdn-printerval.prtvstatic.com/unsafe/1x1/asset/zz") is None
+
+
+def test_the_proxy_fetches_the_wrapped_source_when_the_cdn_turns_the_server_away(client, monkeypatch):
+    """DJ4213864: Cloudflare answered the server 403 on wrapped Etsy images that browsers load fine, so
+    Designers (who see images through the proxy) got broken images while Admin did not."""
+    import socket
+
+    import httpx
+
+    from app.api.routes import orders_api
+    from app.application.sanitization import encode_proxy_url
+
+    orders_api._ASSET_CACHE.clear()
+    fetched = []
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def get(self, url, **kwargs):
+            fetched.append((url, kwargs.get("follow_redirects", True)))
+            if "prtvstatic" in url:
+                return httpx.Response(403, content=b"Attention Required! | Cloudflare", headers={"content-type": "text/html"})
+            return httpx.Response(200, content=b"etsy-jpeg", headers={"content-type": "image/jpeg"})
+
+    def resolve(host, *_args, **_kwargs):
+        ip = {"i.etsystatic.com": "151.101.1.1"}.get(host, "127.0.0.1")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))]
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+    ok = client.get(encode_proxy_url(_wrap("i.etsystatic.com/61092626/il_fullxfull.jpg")))
+    assert ok.status_code == 200 and ok.content == b"etsy-jpeg"
+    assert fetched[-1] == ("https://i.etsystatic.com/61092626/il_fullxfull.jpg", False)  # no redirects followed
+
+    # A crafted link must never make the open proxy reach the server's own network.
+    for inside in ("127.0.0.1/admin", "localhost:5432/x", "internal.example/x", "169.254.169.254/latest/meta-data"):
+        fetched.clear()
+        assert client.get(encode_proxy_url(_wrap(inside))).status_code == 404, inside
+        assert [url for url, _ in fetched if "prtvstatic" not in url] == [], inside

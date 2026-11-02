@@ -103,10 +103,12 @@ from app.application.result_images import ResultImageError, attach_images
 from app.application.sanitization import (
     decode_proxy_url,
     is_printerval_asset_host,
+    is_public_https_url,
     sanitize_job_templates,
     sanitize_order_detail_for_designer,
     sanitize_order_summary_for_designer,
     sanitize_workflow_event_for_designer,
+    wrapped_source_url,
 )
 from app.application.support_compare import notify_support_new_waiting_orders
 from app.config import get_settings
@@ -265,6 +267,11 @@ def api_asset_proxy(u: str = Query(...)):
             },
         ) as client:
             resp = client.get(raw_url)
+            source = wrapped_source_url(raw_url) if resp.status_code != 200 else None
+            if source and is_public_https_url(source):
+                # The CDN turned the server away: fetch the image it wraps from its source instead.
+                # No redirects: they could lead anywhere, including our own network.
+                resp = client.get(source, follow_redirects=False, headers={"Referer": "", "Origin": ""})
             if resp.status_code != 200:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "Asset not found")
             content_type = resp.headers.get("content-type", "image/jpeg")

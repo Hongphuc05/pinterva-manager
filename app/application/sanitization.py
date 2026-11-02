@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
 import re
+import socket
 from typing import Any
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
@@ -15,6 +18,51 @@ PRINTERVAL_ASSET_DOMAINS = ("printerval.com", "prtvstatic.com", "printervalcdn.c
 def is_printerval_asset_host(host: str | None) -> bool:
     host = (host or "").lower().rstrip(".")
     return any(host == domain or host.endswith("." + domain) for domain in PRINTERVAL_ASSET_DOMAINS)
+
+
+# Printerval's CDN wraps an outside image (Etsy...) as /unsafe/<size>/asset/<hex>: the hex is the source
+# "host/path" with every byte XORed with 120. Cloudflare in front of that route turns the server away
+# (403 "Attention Required") while browsers pass, so Designers, who see images through our proxy, got
+# broken images where Admin saw them fine (DJ4213864).
+_WRAPPED_ASSET = re.compile(r"^/unsafe/[^/]+/asset/([0-9a-fA-F]+)(?:\.[A-Za-z0-9]+)?$")
+_WRAPPED_KEY = 120
+
+
+def wrapped_source_url(raw_url: str) -> str | None:
+    """The outside image a Printerval CDN URL wraps, or None when it wraps none."""
+    parsed = urlparse(raw_url)
+    if not is_printerval_asset_host(parsed.hostname):
+        return None
+    match = _WRAPPED_ASSET.match(parsed.path)
+    if not match or len(match.group(1)) % 2:
+        return None
+    try:
+        decoded = bytes(b ^ _WRAPPED_KEY for b in bytes.fromhex(match.group(1))).decode("ascii")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    decoded = decoded.removeprefix("https://").removeprefix("http://")
+    if not decoded or not decoded.isprintable() or " " in decoded:
+        return None
+    return f"https://{decoded}"
+
+
+def is_public_https_url(url: str) -> bool:
+    """https to a named host that resolves only to public addresses. The asset proxy is open to anyone
+    holding a link, so a decoded source must never reach the server's own network."""
+    parsed = urlparse(url)
+    host = parsed.hostname
+    if parsed.scheme != "https" or not host or parsed.port not in (None, 443) or parsed.username:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False  # a bare IP is never an image CDN
+    except ValueError:
+        pass
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)}
+    except OSError:
+        return False
+    return bool(addresses) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addresses)
 
 
 def encode_proxy_url(raw_url: str | None) -> str | None:
