@@ -270,15 +270,15 @@ def _observe_dispute(session: Session, order: Order, row: dict, status: str | No
 
 def _is_new_fix(order: Order, platform: Platform) -> bool:
     """Whether Printerval's "fix" for this order is a new Fix rather than our Review push not landed yet."""
-    from app.application.printerval_alerts import pending_template_confirm
+    from app.application.printerval_alerts import pending_push_question
     from app.application.printerval_chat import chat_opened_fix_since
 
     sent_to_review = order.status_changed_at
     if order.state != OrderState.QC_PENDING.value or sent_to_review is None:
         return True
     waiting = datetime.now(UTC) - sent_to_review < REVIEW_PUSH_GRACE
-    # Printerval holds the order in Fix until Admin confirms the template question: not a new Fix.
-    waiting = waiting or pending_template_confirm(object_session(order), order) is not None
+    # Printerval holds the order in Fix until a person answers its question ("Đổi template" or "Đã sửa gì").
+    waiting = waiting or pending_push_question(object_session(order), order) is not None
     if not waiting:
         return True
     return chat_opened_fix_since(platform, order, sent_to_review)

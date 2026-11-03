@@ -70,6 +70,7 @@ from app.application.assignment_commands import (
 )
 from app.application.concurrency import lock_order_for_command
 from app.application.crawl import DiscoverFailedError, refresh_order_detail, scan_orders_fast
+from app.application.fix_done_note import FixDoneNoteError, answer_fix_done_note, require_note
 from app.application.fix_template_confirm import (
     TemplateConfirmError,
     confirm_fix_template,
@@ -91,7 +92,7 @@ from app.application.order_work_notes import (
     create_text_work_note,
     create_work_note,
 )
-from app.application.printerval_alerts import pending_template_confirm
+from app.application.printerval_alerts import pending_push_question, pending_template_confirm
 from app.application.printerval_assignment_requests import (
     PRINTERVAL_STATUSES,
     PrintervalAssignmentValidationError,
@@ -754,6 +755,8 @@ class OrderDetailOut(BaseModel):
     fix_dispute_blocked: str | None = None
     # Admin only: Printerval waits for a confirmation that this Fix was about the template.
     fix_template_confirm: dict | None = None
+    # Admin only: Printerval refused the Review push for want of "Đã sửa gì" ({message, requested_at}).
+    fix_done_note_request: dict | None = None
     id: uuid.UUID
     version: int
     external_order_id: str
@@ -1965,6 +1968,12 @@ def api_order_detail(
                 "note": template.get("note"),
                 "requested_at": pending.created_at,
             }
+        asked = pending_push_question(db, order, "fix_done_note")
+        if asked is not None:
+            order_out.fix_done_note_request = {
+                "message": (asked.payload or {}).get("error"),
+                "requested_at": asked.created_at,
+            }
     if not is_admin:
         order_out = sanitize_order_detail_for_designer(order_out)
         history_out = []
@@ -2371,6 +2380,8 @@ class UpdateOrderStateRequest(OrderCommandPayload):
     note_outsource: str | None = None
     # A Designer sending the order to Review attaches 1-3 staged mockup images (see result_images).
     image_ids: list[str] = Field(default_factory=list, max_length=3)
+    # "Đã sửa gì", required when this Review answers a Fix (see fix_done_note).
+    fix_done_note: str | None = Field(default=None, max_length=4000)
 
 
 class DesignerNoteRequest(OrderCommandPayload):
@@ -2574,6 +2585,7 @@ def api_update_order_state(
             f"Trạng thái không hợp lệ: {payload.state}. Chỉ chấp nhận Waiting, Doing, Review, Fix, Done.",
         )
     target_state = state_mapping[raw_state]
+    done_note = None  # "Đã sửa gì" of a Fix resubmission (Review branch below)
 
     if user.role in (ROLE_DESIGNER, ROLE_DESIGNER_TRELLO):
         expected_domain = (
@@ -2679,8 +2691,9 @@ def api_update_order_state(
         # Printerval only takes a job to Review with a mockup in its Design column: every submission,
         # the Designer's or an Admin's on their behalf, carries 1-3 new images.
         try:
+            done_note = require_note(order, payload.fix_done_note)
             attach_images(db, order, user, payload.image_ids)
-        except ResultImageError as exc:
+        except (ResultImageError, FixDoneNoteError) as exc:
             db.rollback()
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
         order.fix_approved_by_admin = False
@@ -2728,6 +2741,8 @@ def api_update_order_state(
         "description": desc,
         "source": "status_update",
     }
+    if done_note:
+        evidence_payload["fix_done_note"] = done_note
     if submitted_link:
         evidence_payload["drive_link"] = submitted_link
     elif order.note_outsource:
@@ -2918,6 +2933,43 @@ def api_approve_fix(
 class FixDisputeRequest(OrderCommandPayload):
     note: str = Field(max_length=fix_dispute.NOTE_MAX + 200)
     images: list[str] = Field(default_factory=list, max_length=20)
+
+
+class FixDoneNoteRequest(BaseModel):
+    note: str = Field(min_length=1, max_length=4000)
+    request_id: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/orders/{order_id}/printerval-fix-done-note")
+def api_write_fix_done_note(
+    order_id: uuid.UUID,
+    payload: FixDoneNoteRequest,
+    user: User = Depends(require_role(ROLE_ADMIN)),
+    platform_id: uuid.UUID = Depends(get_current_platform_id),
+    db: Session = Depends(get_db),
+):
+    """Write the "Đã sửa gì" Printerval asked for and send the order to Review again."""
+    try:
+        result = answer_fix_done_note(
+            db, order_id=order_id, platform_id=platform_id, admin=user, note=payload.note, request_id=payload.request_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except FixDoneNoteError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    try:
+        from app.workers.assignment_sync_tasks import sync_order_review_to_printerval_task
+
+        sync_order_review_to_printerval_task.delay(
+            result["order_id"], None, result["target_status"],
+            expected_state=OrderState.QC_PENDING.value, alert_id=result["alert_id"],
+        )
+    except Exception as exc:
+        logger.exception('Failed to enqueue the Review push after "Đã sửa gì" for %s', result["order_code"])
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Đã ghi nhưng chưa gửi được lên Printerval, thử lại sau"
+        ) from exc
+    return {"ok": True, "order_id": result["order_id"]}
 
 
 class FixTemplateConfirmRequest(BaseModel):

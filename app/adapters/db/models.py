@@ -257,6 +257,9 @@ class Order(Base):
     # may contain multiple sizes/variants; each item keeps its own image,
     # category, variants and custom configuration.
     product_skus: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # "Đã sửa gì" for the pending Fix resubmission, sent with the Review push (app/application/fix_done_note.py)
+    # and cleared once Printerval took it.
+    fix_done_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Templates of the job's "Xem template của job" dialog on Printerval: [{url, note, image_url}].
     # NULL = never read; [] = read and the job has none.
     job_templates: Mapped[list | None] = mapped_column(JSONB, nullable=True)

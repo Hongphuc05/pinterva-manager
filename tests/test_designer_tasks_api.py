@@ -222,6 +222,7 @@ def test_fix_resubmission_queues_printerval_review_sync(client, db_session, monk
         json={
             "drive_url": "https://drive.google.com/file/d/known-file/view",
             "request_id": "fix-resubmit-1",
+            "fix_done_note": "Đã sửa lại màu áo theo yêu cầu",
             "image_ids": stage_mockup(order.id, designer.id),
         },
     )
@@ -257,6 +258,7 @@ def test_paid_fix_resubmission_returns_done_and_syncs_printerval_review(client, 
         json={
             "drive_url": "https://drive.google.com/file/d/known-file/view",
             "request_id": "paid-fix-resubmit-1",
+            "fix_done_note": "Đã sửa lại màu áo theo yêu cầu",
             "image_ids": stage_mockup(order.id, designer.id),
         },
     )
@@ -305,3 +307,29 @@ def test_a_long_drive_link_submits_and_replays(client, db_session, monkeypatch, 
     assert replay.status_code == 200 and replay.json() == first.json()
     changed = client.post(f"/api/assignments/{assignment.id}/results", json={**payload, "drive_url": link + "x"})
     assert changed.status_code == 409  # same request id, different link: still refused
+
+
+def test_a_fix_resubmission_without_what_was_fixed_is_refused_and_nothing_changes(client, db_session, monkeypatch, stage_mockup):
+    designer = _login(client, db_session, "designer", "fix-note-submitter")
+    assignment, order = _seed_owned_task(db_session, designer, OrderState.REVISION.value)
+    order.fix_approved_by_admin = True
+    order.printerval_status = "fix"
+    db_session.commit()
+    from app.workers import assignment_sync_tasks
+
+    queued = []
+    monkeypatch.setattr(assignment_sync_tasks.sync_order_review_to_printerval_task, "delay", lambda *a, **k: queued.append(a))
+    payload = {"drive_url": "https://drive.google.com/file/d/known-file/view", "request_id": "no-note",
+               "image_ids": stage_mockup(order.id, designer.id), "fix_done_note": "sửa màu"}
+
+    refused = client.post(f"/api/assignments/{assignment.id}/results", json=payload)
+
+    assert refused.status_code == 400 and "quá ngắn" in refused.json()["detail"]
+    db_session.refresh(order)
+    assert order.state == OrderState.REVISION.value and order.fix_done_note is None and not queued
+
+    ok = client.post(f"/api/assignments/{assignment.id}/results",
+                     json={**payload, "request_id": "with-note", "fix_done_note": "Sửa lại màu áo theo yêu cầu"})
+    assert ok.status_code == 200
+    db_session.refresh(order)
+    assert order.fix_done_note == "Sửa lại màu áo theo yêu cầu"

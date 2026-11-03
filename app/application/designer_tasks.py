@@ -17,6 +17,7 @@ from app.adapters.db.models import (
 )
 from app.adapters.google.drive_interface import DriveAdapter
 from app.application.concurrency import require_expected_order_version
+from app.application.fix_done_note import require_note
 from app.application.operations import run_idempotent
 from app.application.order_transitions import apply_transition
 from app.application.processing_leases import (
@@ -357,6 +358,7 @@ def submit_result(
     expected_version: int | None = None,
     enforce_processing_lease: bool = True,
     image_ids: list[str] | None = None,
+    fix_done_note: str | None = None,
 ) -> dict:
     def _do() -> dict:
         # ponytail: resubmitting an already-submitted order is Designer-standard only
@@ -377,6 +379,8 @@ def submit_result(
         is_paid_fix_resubmission = is_fix_resubmission and bool(order.is_paid)
         if order.state not in (OrderState.IN_PROGRESS.value, OrderState.WAITING.value, OrderState.REVISION.value) and not is_resubmission:
             raise ValueError(f"Task must be in progress, waiting, or revision to submit (current state: {order.state})")
+        # Leaving a Fix needs "Đã sửa gì" (sent with the Review push), checked before anything is written.
+        done_note = require_note(order, fix_done_note)
         effective_drive_url = (drive_url or "").strip()
         first_rv = (
             session.query(ResultVersion)
@@ -439,6 +443,7 @@ def submit_result(
                 ),
                 "result_version_id": str(result_version.id),
                 "is_paid_fix_resubmission": is_paid_fix_resubmission,
+                **({"fix_done_note": done_note} if done_note else {}),
                 # Shown on the order timeline as "<Designer> cập nhật link bài thiết kế".
                 **(
                     {"action": "UPDATE_RESULT_LINK", "version_marker": result_version.version_marker}

@@ -121,6 +121,11 @@ Printerval chỉ cho một job sang **Review** (kể cả job Fix nộp lại) k
 Riêng job đang **Fix** còn phải: đọc hết tin của Printerval trong chat (còn tin chưa đọc thì
 Printerval giữ job ở Fix), và nếu lý do Fix là **"Đổi template"** thì gửi kèm xác nhận
 `template_confirm` = `agree`, hoặc `disagree` + `template_confirm_note` (giải thích, ≤ 500 ký tự).
+Từ **29/10/2026** (PM Printerval) job đang Fix chuyển sang `review`/`out-review`/`confirm`/`done` còn phải gửi
+**`fix_done_note` ("Đã sửa gì")**: sau khi trim, có link `http(s)` hoặc từ 10 ký tự (khoảng trắng liền nhau tính
+1), tối đa 1000 ký tự; Printerval đăng ghi chú này vào chat của job. Trang Printerval gửi kèm `fix_done_ui: 1`
+ở mọi lần đổi trạng thái; có cờ đó, thiếu/sai ghi chú trả `code: fix_done_note` + lý do (không có cờ thì chỉ trả
+câu "tải lại trang"). Fix → doing/waiting không bị hỏi; Tacahu không đẩy Doing nên chỉ cần ở lần nộp Review.
 Thiếu điều kiện nào Printerval từ chối PATCH `design-job/update` (thiếu xác nhận template thì trả
 `code: template_confirm` kèm `outsource_fix_template`).
 
@@ -131,6 +136,7 @@ Tacahu đáp ứng như sau:
 | Link trong Note outsource | Designer dán link khi nộp; worker ghi lên Printerval (một chiều, không đọc ngược). |
 | Ảnh trong cột Design | Designer **bắt buộc** gắn 1–3 ảnh PNG/JPEG (≤ 10 MB/ảnh) ở ô nộp bài; ảnh được tải trước (staged), lần nộp gắn chúng vào (`result_images`). Worker tải từng ảnh chưa có trên Printerval: `POST /printerval-central/upload` (lấy URL) rồi `POST /service/pod/design-job/store-image` (gắn vào job, ảnh đầu là primary khi job chưa có ảnh). Mỗi ảnh ghi `pushed_at` ngay khi Printerval nhận, nên thử lại không tải trùng; Review chỉ gửi khi mọi ảnh đã lên. |
 | Đọc hết chat (job Fix) | Ngay trước khi đổi trạng thái của một job đang Fix, worker đọc chat của job (Printerval tính là đã đọc cho cả team). |
+| "Đã sửa gì" (job Fix, từ 29/10) | Nộp lại một đơn Fix (`printerval_status = fix` hoặc state `REVISION`) **bắt buộc** ô "Đã sửa gì" ở form nộp bài (des, hoặc Admin nộp hộ), kiểm đúng luật của Printerval; thiếu/sai thì không ghi nhận gì (`/assignments/{id}/results` trả 400, `/orders/{id}/state` 422). Ghi chú lưu ở `orders.fix_done_note` (và evidence của sự kiện nộp), worker gửi `fix_done_note` khi đẩy Review, Printerval nhận thì xoá. Printerval vẫn từ chối (`code: fix_done_note`, vd đơn nộp trước bản này hoặc ghi chú bị chê) → không thử lại, `dead_letters` `kind=fix_done_note` + toast; chi tiết đơn của Admin hiện ô ghi "Đã sửa gì" (`POST /orders/{id}/printerval-fix-done-note`, idempotent, `WorkflowEvent` `WRITE_FIX_DONE_NOTE`) → worker gửi lại Review. Trong lúc chờ, `fix` từ Printerval không bị tính là Fix mới (trước đây DJ4222498 bị tính thêm một Fix giả sau 30 phút). |
 | Xác nhận "Đổi template" | Không tự quyết, luôn là Admin. **Hỏi trước, lúc duyệt Fix** (đường chính, xem dưới). Nếu Printerval vẫn từ chối lúc đẩy Review (đơn duyệt Fix từ trước khi có bước hỏi trước, hoặc QC mở thêm một câu hỏi template mới) thì **đường dự phòng**: không thử lại, ghi `dead_letters` (`kind=template_confirm`) và toast Admin; trang chi tiết đơn của Admin hiện khung **Xác nhận / Không đúng + lý do**. Admin trả lời (`POST /orders/{id}/printerval-template-confirm`, idempotent, ghi `WorkflowEvent` `CONFIRM_FIX_TEMPLATE`) → đơn về `QC_PENDING` và worker gửi lại Review kèm xác nhận. |
 
 ### Fix "Đổi template": Admin trả lời lúc duyệt Fix

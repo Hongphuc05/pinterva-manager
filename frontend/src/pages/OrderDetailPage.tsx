@@ -42,6 +42,8 @@ import { OrderWorkNotesCard } from '../components/OrderWorkNotesCard'
 import { PrintervalChatCard } from '../components/PrintervalChatCard'
 import { MockupPicker, SubmittedMockups } from '../components/MockupImages'
 import { FixTemplateConfirmCard, type FixTemplateConfirm } from '../components/FixTemplateConfirmCard'
+import { FixDoneNoteCard, type FixDoneNoteRequest } from '../components/FixDoneNoteCard'
+import { fixDoneNoteError } from '../utils/fixDoneNote'
 
 type ResultVersion = {
   id: string
@@ -75,6 +77,7 @@ type OrderDetail = {
   previous_note_outsource?: string | null
   fix_reason?: string | null
   fix_template_confirm?: FixTemplateConfirm | null
+  fix_done_note_request?: FixDoneNoteRequest | null
   fix_approved_by_admin?: boolean
   fix_rejected_by_admin?: boolean
   fix_return_count?: number
@@ -139,6 +142,7 @@ export function OrderDetailPage() {
   // Task execution states
   const [driveUrl, setDriveUrl] = useState('')
   const [mockupIds, setMockupIds] = useState<string[]>([])
+  const [fixDoneNote, setFixDoneNote] = useState('') // "Đã sửa gì", required to resubmit a Fix
   const [busyAssignment, setBusyAssignment] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
@@ -257,6 +261,12 @@ export function OrderDetailPage() {
       setActionError('Cần gắn ít nhất 1 ảnh mockup trước khi nộp bài.')
       return
     }
+    const fixNote = hasFixTag ? fixDoneNote.trim() : ''
+    const fixNoteProblem = hasFixTag ? fixDoneNoteError(fixNote) : null
+    if (fixNoteProblem) {
+      setActionError(fixNoteProblem)
+      return
+    }
     setBusyAssignment(true)
     setActionError(null)
     setActionSuccess(null)
@@ -273,6 +283,7 @@ export function OrderDetailPage() {
               drive_url: submittedText || 'Đã hoàn thành',
               request_id: crypto.randomUUID(),
               image_ids: mockupIds,
+              ...(hasFixTag ? { fix_done_note: fixNote } : {}),
               ...(usesOrderConcurrency ? { expected_version: order.version } : {}),
             }),
           })
@@ -292,11 +303,13 @@ export function OrderDetailPage() {
             drive_url: submittedText || undefined,
             note_outsource: submittedText || undefined,
             image_ids: mockupIds,
+            ...(hasFixTag ? { fix_done_note: fixNote } : {}),
             ...(usesOrderConcurrency ? { expected_version: order.version } : {}),
           }),
         })
       }
       setMockupIds([])
+      setFixDoneNote('')
       setActionSuccess('Nộp bài QC và chuyển sang Review (Chờ duyệt) thành công!')
       window.dispatchEvent(new CustomEvent('orders-updated'))
       await loadOrderDetail()
@@ -1074,6 +1087,21 @@ export function OrderDetailPage() {
                   <MockupPicker orderId={order.id} onChange={setMockupIds} disabled={busyAssignment} />
                 )}
 
+                {!isReview && hasFixTag && (
+                  <label className="block space-y-1">
+                    <span className="text-xs font-bold text-orange-900">Đã sửa gì (bắt buộc với đơn Fix)</span>
+                    <textarea
+                      rows={3}
+                      maxLength={1000}
+                      value={fixDoneNote}
+                      onChange={(e) => setFixDoneNote(e.target.value)}
+                      disabled={busyAssignment}
+                      placeholder="Mô tả ngắn đã sửa những gì theo yêu cầu fix (từ 10 ký tự), có thể dán link ảnh/file"
+                      className="w-full rounded-xl border border-orange-200 bg-orange-50/40 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-orange-400 focus:outline-none"
+                    />
+                  </label>
+                )}
+
                 {isReview && (
                   <p className="text-[11px] text-slate-500 italic flex items-center gap-1 pt-1">
                     <span>Đơn đang chờ Admin review. Nếu cần nộp lại, bạn chỉ cần bấm nút</span>
@@ -1224,6 +1252,9 @@ export function OrderDetailPage() {
           </div>
         )}
 
+        {isAdmin && order.fix_done_note_request && (
+          <FixDoneNoteCard orderId={order.id} request={order.fix_done_note_request} onDone={() => void loadOrderDetail()} />
+        )}
         {isAdmin && order.fix_template_confirm && (
           <FixTemplateConfirmCard orderId={order.id} request={order.fix_template_confirm} onDone={() => void loadOrderDetail()} />
         )}

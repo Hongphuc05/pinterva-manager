@@ -81,16 +81,25 @@ def recent_alerts(session: Session, *, platform_id: uuid.UUID, since: datetime, 
     return out
 
 
-def pending_template_confirm(session: Session, order: Order) -> DeadLetter | None:
-    """The open request to confirm a Fix raised for "Đổi template" before the order can leave Fix."""
+PUSH_QUESTIONS = ("template_confirm", "fix_done_note")
+
+
+def pending_push_question(session: Session, order: Order, *kinds: str) -> DeadLetter | None:
+    """The open question Printerval asked when refusing a Review push, which a person must answer before
+    the order can leave Fix: "Đổi template" confirmation, or "Đã sửa gì". Any of ``kinds`` (default: all)."""
     return (
         session.query(DeadLetter)
         .filter(
             DeadLetter.source == ALERT_SOURCE,
             DeadLetter.resolved_at.is_(None),
             DeadLetter.payload["order_id"].astext == str(order.id),
-            DeadLetter.payload["kind"].astext == "template_confirm",
+            DeadLetter.payload["kind"].astext.in_(kinds or PUSH_QUESTIONS),
         )
         .order_by(DeadLetter.created_at.desc())
         .first()
     )
+
+
+def pending_template_confirm(session: Session, order: Order) -> DeadLetter | None:
+    """The open request to confirm a Fix raised for "Đổi template" before the order can leave Fix."""
+    return pending_push_question(session, order, "template_confirm")

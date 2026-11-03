@@ -110,6 +110,8 @@ class SubmitResultPayload(RequestIdPayload):
     drive_url: str = Field(default="")
     # 1-3 mockup images staged with POST /orders/{id}/result-images (required, see result_images).
     image_ids: list[str] = Field(default_factory=list, max_length=3)
+    # "Đã sửa gì", required when the submission answers a Fix (see fix_done_note).
+    fix_done_note: str | None = Field(default=None, max_length=4000)
 
 
 class TaskMutationResponse(BaseModel):
@@ -260,6 +262,7 @@ def api_submit_result(
             expected_version=payload.expected_version if _uses_order_concurrency(user) else None,
             enforce_processing_lease=_uses_order_concurrency(user),
             image_ids=payload.image_ids,
+            fix_done_note=payload.fix_done_note,
         )
     except Exception as exc:  # routed through stable HTTP errors above
         _raise_task_error(exc)

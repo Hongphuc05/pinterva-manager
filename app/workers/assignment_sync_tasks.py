@@ -227,6 +227,7 @@ class ReviewSyncFailed(Exception):
 
 
 TEMPLATE_CONFIRM = "TEMPLATE_CONFIRM"
+FIX_DONE_NOTE = "FIX_DONE_NOTE"
 
 
 def _push_review(client: PrintervalApiClient, order: Order, note_outsource: str | None, target_status: str,
@@ -274,11 +275,17 @@ def _push_review(client: PrintervalApiClient, order: Order, note_outsource: str 
     if template_confirm is None and (target_status or "").lower() == "review" and (order.printerval_status or "").lower() == "fix":
         template_confirm = stored_template_answer(order, row)
 
+    # Since 29/10 Printerval takes a job out of Fix only with "Đã sửa gì" (fix_done_note), written by whoever
+    # resubmitted it. fix_done_ui=1 is what its own page sends: with it, a refusal says code=fix_done_note.
+    leaving_fix = (order.printerval_status or "").lower() == "fix"
+    fix_done_note = order.fix_done_note if leaving_fix and order.fix_done_note else None
+    extra = {**(template_confirm or {}), **({"fix_done_note": fix_done_note} if fix_done_note else {}), "fix_done_ui": 1}
+
     if target_status:
         if not is_still_expected():
             logger.info("Skipping stale Printerval status sync (%s) for %s", target_status, code)
             return False
-        if not client.update_order_status(row_id, target_status.lower(), locale, extra=template_confirm):
+        if not client.update_order_status(row_id, target_status.lower(), locale, extra=extra):
             reason = getattr(client, "last_status_error", "")
             refusal = getattr(client, "last_status_refusal", None) or {}
             logger.warning("Printerval refused status %s for %s: %s", target_status, code, reason)
@@ -292,6 +299,14 @@ def _push_review(client: PrintervalApiClient, order: Order, note_outsource: str 
                     fix_template=refusal.get("outsource_fix_template")
                     if isinstance(refusal.get("outsource_fix_template"), dict) else {},
                 )
+            if refusal.get("code") == "fix_done_note":
+                # Missing or refused "Đã sửa gì": retrying the same request cannot help, a person must write it.
+                raise ReviewSyncFailed(
+                    f'Printerval cần ghi "Đã sửa gì" trước khi chuyển sang {target_status}'
+                    + (f" ({refusal.get('message')})" if refusal.get("message") else ""),
+                    error_class=FIX_DONE_NOTE,
+                    retryable=False,
+                )
             raise ReviewSyncFailed(
                 f"Printerval không nhận đổi trạng thái sang {target_status}" + (f" ({reason})" if reason else ""),
                 error_class="UNKNOWN_OUTCOME",
@@ -304,6 +319,8 @@ def _push_review(client: PrintervalApiClient, order: Order, note_outsource: str 
         order.printerval_status_synced_at = datetime.now(UTC)
         if template_confirm:
             mark_template_sent(order)
+        if fix_done_note:
+            order.fix_done_note = None  # taken: the next Fix needs its own
     return True
 
 
@@ -498,6 +515,16 @@ def _review_sync_gave_up(session, order: Order, action: str, target_status: str 
             session, order, action=action, error=str(failure), error_class=TEMPLATE_CONFIRM,
             manual=f"mở đơn {order.external_order_id} trên Tacahu và xác nhận Fix có phải do đổi template không",
             extra={"kind": "template_confirm", "target_status": target_status, "fix_template": failure.fix_template or {}},
+        )
+        return
+    if failure.error_class == FIX_DONE_NOTE:
+        logger.warning('Review sync for %s waits for "Đã sửa gì"', order.external_order_id)
+        from app.application.printerval_alerts import record_write_failure
+
+        record_write_failure(
+            session, order, action=action, error=str(failure), error_class=FIX_DONE_NOTE,
+            manual=f'mở đơn {order.external_order_id} trên Tacahu và ghi "Đã sửa gì" để gửi lại Review',
+            extra={"kind": "fix_done_note", "target_status": target_status},
         )
         return
     manual = (

@@ -6,6 +6,7 @@ from __future__ import annotations
 import struct
 import uuid
 import zlib
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -355,7 +356,7 @@ def test_the_answered_push_carries_the_confirmation_and_closes_the_request(world
 
     _run(world, monkeypatch, fake, template_confirm={"template_confirm": "agree"}, alert_id=str(alert.id))
 
-    assert [c for c in fake.calls if c[0] == "status"] == [("status", "review", "us", {"template_confirm": "agree"})]
+    assert [c for c in fake.calls if c[0] == "status"] == [("status", "review", "us", {"template_confirm": "agree", "fix_done_ui": 1})]
     world.session.refresh(alert)
     assert alert.resolved_at is not None
 
@@ -473,7 +474,7 @@ def test_the_review_push_carries_the_stored_answer_and_closes_the_question(world
     _run(world, monkeypatch, fake)
 
     assert [c[3] for c in fake.calls if c[0] == "status"] == [
-        {"template_confirm": "disagree", "template_confirm_note": "Chỉ đổi màu"}
+        {"template_confirm": "disagree", "template_confirm_note": "Chỉ đổi màu", "fix_done_ui": 1}
     ]
     assert world.order.fix_template_confirm["sent_at"]
     assert tpl.open_request(world.order) is None
@@ -486,7 +487,7 @@ def test_an_answer_for_an_older_round_is_not_sent_for_a_newer_question(world, mo
 
     _run(world, monkeypatch, fake)
 
-    assert [c[3] for c in fake.calls if c[0] == "status"] == [None]
+    assert [c[3] for c in fake.calls if c[0] == "status"] == [{"fix_done_ui": 1}]  # no stale answer
     assert tpl.open_request(world.order)["decision"] == "agree"  # still open, not marked sent
 
 
@@ -529,3 +530,96 @@ def test_the_jobs_templates_reach_admin_and_the_assigned_designer_with_images_th
         assert template["url"] == "https://drive.google.com/drive/folders/aaa" and template["note"] == "TEMP + MOCKUP"
         assert template["image_url"].startswith("/api/assets/proxy?u=")  # never a Printerval host
     assert client.get(f"/api/orders/{world.order.id}", headers=_h(stranger)).status_code in (403, 404)
+
+
+# ----------------------------------------------------------------------------- "Đã sửa gì" (Printerval, 29/10)
+
+def test_the_fix_done_note_follows_printervals_rule():
+    from app.application.fix_done_note import note_error
+
+    assert note_error("") and note_error("   ") and note_error("sửa màu")  # empty, blank, under 10 characters
+    assert note_error("a    b    c") is not None  # whitespace runs count as one: "a b c" is 5
+    assert note_error("Sửa lại font tên ở mặt trước") is None
+    assert note_error("https://prnt.sc/abc") is None  # a link is enough
+    assert note_error("x" * 1001) and note_error("x" * 1000) is None
+    assert "printerval" not in (note_error("") or "").lower()  # Designers read these messages
+
+
+def _fix_round(world):
+    world.order.state = OrderState.IN_PROGRESS.value
+    world.order.printerval_status = "fix"
+    world.order.fix_return_count = 1
+    world.session.commit()
+
+
+def test_resubmitting_a_fix_needs_what_was_fixed_and_the_push_sends_it(client, world, monkeypatch):
+    queued = []
+    monkeypatch.setattr(tasks.sync_order_review_to_printerval_task, "delay", lambda *a, **k: queued.append(a))
+    _fix_round(world)
+    url = f"/api/orders/{world.order.id}/state"
+    [image] = _upload(client, world, world.designer, ("a.png", _png(10, 10))).json()["staged"]
+
+    refused = client.patch(url, headers=_h(world.designer), json={"state": "Review", "image_ids": [image["id"]]})
+    assert refused.status_code == 422 and "Đã sửa gì" in refused.json()["detail"]
+    world.session.refresh(world.order)
+    assert world.order.state == OrderState.IN_PROGRESS.value and not queued  # nothing moved, nothing sent
+
+    ok = client.patch(url, headers=_h(world.designer), json={
+        "state": "Review", "image_ids": [image["id"]], "fix_done_note": "Sửa lại font tên ở mặt trước"})
+    assert ok.status_code == 200
+    world.session.refresh(world.order)
+    assert world.order.fix_done_note == "Sửa lại font tên ở mặt trước"
+
+    fake = FakePrinterval(row={**_fix_row(), "outsource_fix_template": None})
+    _run(world, monkeypatch, fake)
+    assert [c[3] for c in fake.calls if c[0] == "status"] == [
+        {"fix_done_note": "Sửa lại font tên ở mặt trước", "fix_done_ui": 1}
+    ]
+    assert world.order.printerval_status == "review" and world.order.fix_done_note is None  # sent, cleared
+
+
+def test_a_first_submission_needs_no_fix_note(client, world, monkeypatch):
+    monkeypatch.setattr(tasks.sync_order_review_to_printerval_task, "delay", lambda *a, **k: None)
+    [image] = _upload(client, world, world.designer, ("a.png", _png(10, 10))).json()["staged"]
+    ok = client.patch(f"/api/orders/{world.order.id}/state", headers=_h(world.designer),
+                      json={"state": "Review", "image_ids": [image["id"]]})
+    assert ok.status_code == 200
+
+
+def test_printerval_still_refusing_the_note_asks_admin_and_is_not_a_new_fix(client, world, monkeypatch):
+    """DJ4222498: the push was refused for want of "Đã sửa gì"; 30 minutes later the sync, still seeing
+    Fix, recorded a second (fake) Fix."""
+    from app.application.status_sync import _is_new_fix
+
+    _fix_round(world)
+    world.order.fix_done_note = "Sửa lại font tên ở mặt trước"
+    _staged_and_attached(world, (10, 10))  # -> QC_PENDING
+    fake = FakePrinterval(status_ok=False, refusal_body={
+        "status": "fail", "code": "fix_done_note", "message": "Mô tả \"Đã sửa gì\" phải kèm link design"})
+    fake.row = {**_fix_row(), "outsource_fix_template": None}
+
+    _run(world, monkeypatch, fake)
+
+    assert len([c for c in fake.calls if c[0] == "status"]) == 1  # not retried: a person has to write it
+    alert = world.session.query(DeadLetter).filter(DeadLetter.payload["order_id"].astext == str(world.order.id)).one()
+    assert alert.payload["kind"] == "fix_done_note" and "kèm link design" in alert.payload["error"]
+    world.order.status_changed_at = datetime.now(UTC) - timedelta(hours=2)  # well past the 30-minute grace
+    world.session.commit()
+    assert _is_new_fix(world.order, world.platform) is False  # waiting for the note, not a new Fix
+
+    detail = client.get(f"/api/orders/{world.order.id}", headers=_h(world.admin)).json()["order"]
+    assert "kèm link design" in detail["fix_done_note_request"]["message"]
+    queued = []
+    monkeypatch.setattr(tasks.sync_order_review_to_printerval_task, "delay", lambda *a, **k: queued.append((a, k)))
+    answer = client.post(f"/api/orders/{world.order.id}/printerval-fix-done-note", headers=_h(world.admin),
+                         json={"note": "Sửa font, link https://drive.google.com/x", "request_id": "r1"})
+    assert answer.status_code == 200
+    world.session.refresh(world.order)
+    assert world.order.fix_done_note == "Sửa font, link https://drive.google.com/x"
+    assert queued and queued[0][1]["alert_id"] == str(alert.id)
+
+    too_short = client.post(f"/api/orders/{world.order.id}/printerval-fix-done-note", headers=_h(world.admin),
+                            json={"note": "ok", "request_id": "r2"})
+    assert too_short.status_code == 422
+    assert client.post(f"/api/orders/{world.order.id}/printerval-fix-done-note", headers=_h(world.designer),
+                       json={"note": "Sửa font chữ mặt trước", "request_id": "r3"}).status_code == 403

@@ -18,6 +18,7 @@ import { ProductQuickViewModal } from '../components/ProductQuickViewModal'
 import { QuickDistributeModal } from '../components/QuickDistributeModal'
 import { LinkifiedText, OpenExternalLinkButton } from '../components/LinkifiedText'
 import { MockupPicker } from '../components/MockupImages'
+import { fixDoneNoteError } from '../utils/fixDoneNote'
 import { useToast } from '../context/ToastContext'
 import { useGallerySync } from '../context/GallerySyncContext'
 import { useSyncStatus } from '../hooks/useSyncStatus'
@@ -476,6 +477,8 @@ export function OrdersListPage() {
   const [isSubmittingInline, setIsSubmittingInline] = useState<Record<string, boolean>>({})
   // Mockup images staged per order (Printerval requires 1-3 in its Design column before Review).
   const [inlineMockupIds, setInlineMockupIds] = useState<Record<string, string[]>>({})
+  // "Đã sửa gì" typed for a Fix resubmission, per order.
+  const [inlineFixNotes, setInlineFixNotes] = useState<Record<string, string>>({})
   const didInitializeTabSort = useRef(false)
 
   // ESC key handler for OrdersListPage inline modals
@@ -1270,6 +1273,14 @@ export function OrdersListPage() {
       showToast('Cần gắn ít nhất 1 ảnh mockup trước khi nộp bài.', 'error')
       return
     }
+    // Resubmitting a Fix (not a link update from Review) needs "Đã sửa gì".
+    const needsFixNote = isFixOrder && !['QC_PENDING', 'REVIEW'].includes((order.state || '').toUpperCase())
+    const fixNote = needsFixNote ? (inlineFixNotes[order.id] ?? '').trim() : ''
+    const fixNoteProblem = needsFixNote ? fixDoneNoteError(fixNote) : null
+    if (fixNoteProblem) {
+      showToast(fixNoteProblem, 'error')
+      return
+    }
 
     const finalDriveUrl = trimmed || order.drive_url || ''
     setIsSubmittingInline((prev) => ({ ...prev, [order.id]: true }))
@@ -1284,6 +1295,7 @@ export function OrdersListPage() {
               request_id: crypto.randomUUID(),
               expected_version: order.version,
               image_ids: imageIds,
+              ...(needsFixNote ? { fix_done_note: fixNote } : {}),
             }),
           })
           submittedByAssignment = true
@@ -1305,11 +1317,13 @@ export function OrdersListPage() {
             note_outsource: finalDriveUrl || undefined,
             expected_version: order.version,
             image_ids: imageIds,
+            ...(needsFixNote ? { fix_done_note: fixNote } : {}),
           }),
         })
       }
 
       setInlineMockupIds((prev) => ({ ...prev, [order.id]: [] }))
+      setInlineFixNotes((prev) => ({ ...prev, [order.id]: '' }))
       showToast(`Đã nộp bài thiết kế thành công cho đơn: ${order.product_name || order.external_order_id}`, 'success')
       markTabMoved(order.id)
       window.dispatchEvent(new CustomEvent('orders-updated'))
@@ -3545,6 +3559,21 @@ export function OrdersListPage() {
                                         disabled={isSubmitting}
                                         onChange={(ids) => setInlineMockupIds((prev) => ({ ...prev, [o.id]: ids }))}
                                       />
+                                    )}
+
+                                    {!o.template_missing && isFixOrder && isDoingOrFix && (
+                                      <label className="block space-y-1">
+                                        <span className="text-[11px] font-bold text-orange-900">Đã sửa gì (bắt buộc với đơn Fix)</span>
+                                        <textarea
+                                          rows={2}
+                                          maxLength={1000}
+                                          value={inlineFixNotes[o.id] ?? ''}
+                                          onChange={(e) => setInlineFixNotes((prev) => ({ ...prev, [o.id]: e.target.value }))}
+                                          disabled={isSubmitting}
+                                          placeholder="Mô tả ngắn đã sửa những gì theo yêu cầu fix (từ 10 ký tự), có thể dán link ảnh/file"
+                                          className="w-full rounded-lg border border-orange-200 bg-orange-50/40 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-orange-400 focus:outline-none"
+                                        />
+                                      </label>
                                     )}
 
                                     {/* Action row underneath: Báo thiếu temp / link preview / review status */}

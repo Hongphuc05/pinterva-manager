@@ -144,6 +144,7 @@ def test_paid_fix_resubmission_returns_to_done_without_a_new_qc_request(db_sessi
     result = submit_result(
         db_session, FakeDriveAdapter({"known-file"}), assignment.id, designer.id, url,
         "paid-fix:1", f"{assignment.id}:{url}", image_ids=stage_mockup(order.id, designer.id),
+        fix_done_note="Sửa lại màu áo theo yêu cầu",
     )
 
     db_session.refresh(order)
@@ -163,6 +164,7 @@ def _submit(db_session, assignment, designer, file_id, key, stage_mockup):
         db_session, FakeDriveAdapter({"old", "new"}), assignment.id, designer.id, url,
         key, f"{assignment.id}:{url}", enforce_processing_lease=False,
         image_ids=stage_mockup(assignment.order_id, designer.id),
+        fix_done_note="Sửa lại màu áo theo yêu cầu",  # ignored unless the order is answering a Fix
     )
     return url, result
 
