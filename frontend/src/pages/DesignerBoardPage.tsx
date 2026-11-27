@@ -360,76 +360,51 @@ export function DesignerBoardPage() {
           </div>
         )}
 
-        {/* Global KPI Summary Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Tổng Đơn Đang Quản Lý</div>
-            <div className="text-2xl font-black font-mono text-slate-800 mt-1">{totalAllOrders}</div>
-            <div className="text-[10px] text-slate-400 mt-1 font-medium">{totalDesigners} Designer trong team</div>
+        {/* Team totals: one quiet strip; colour only flags what needs attention */}
+        <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200">
+          <div className="bg-white px-5 py-4">
+            <dt className="text-[13px] font-medium text-slate-600">Tổng đơn đang quản lý</dt>
+            <dd className="mt-1 text-[28px] leading-none font-semibold tabular-nums text-slate-900">{totalAllOrders}</dd>
+            <dd className="mt-2 text-xs text-slate-500">{totalDesigners} designer trong team</dd>
           </div>
 
-          <div className={`rounded-xl border p-4 shadow-2xs transition-all ${
-            overdueDoingOrders.length > 0
-              ? 'border-rose-300 bg-rose-50 ring-2 ring-rose-400/20'
-              : 'border-blue-200 bg-blue-50/60'
-          }`}>
-            <div className="text-[11px] font-bold text-blue-700 uppercase tracking-wider flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-blue-500"></span>
-              <span>Đang làm</span>
-            </div>
-            <div className="text-2xl font-black font-mono text-blue-800 mt-1">{totalDoing}</div>
-            {overdueDoingOrders.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => selectFilter('overdue')}
-                className="mt-1 inline-flex items-center gap-1 text-left text-[10px] font-bold text-rose-700 hover:text-rose-800 hover:underline cursor-pointer"
-                aria-label={`Lọc ${overdueDoingOrders.length} đơn đang làm đã quá deadline`}
-              >
-                <AlertTriangle className="h-3 w-3 shrink-0" />
-                <span>{overdueDoingOrders.length} đơn đang làm đã quá deadline</span>
-              </button>
-            ) : (
-              <div className="text-[10px] text-blue-600/80 mt-1 font-medium">Đang trong quá trình thiết kế</div>
-            )}
+          <div className="bg-white px-5 py-4">
+            <dt className="text-[13px] font-medium text-slate-600">Đang làm</dt>
+            <dd className="mt-1 text-[28px] leading-none font-semibold tabular-nums text-slate-900">{totalDoing}</dd>
+            <dd className="mt-2 text-xs text-slate-500">
+              {overdueDoingOrders.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => selectFilter('overdue')}
+                  className="text-left font-semibold text-rose-700 underline decoration-rose-300 underline-offset-2 hover:decoration-rose-700 cursor-pointer"
+                  aria-label={`Lọc ${overdueDoingOrders.length} đơn đang làm đã quá deadline`}
+                >
+                  {overdueDoingOrders.length} đơn đang làm đã quá deadline
+                </button>
+              ) : (
+                'Không có đơn quá deadline'
+              )}
+            </dd>
           </div>
 
-          <div className={`rounded-xl border p-4 shadow-2xs transition-all ${
-            totalReview > 0
-              ? 'border-purple-300 bg-purple-50 ring-2 ring-purple-400/20'
-              : 'border-slate-200 bg-white'
-          }`}>
-            <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider flex items-center gap-1.5">
-              <span className={`h-2 w-2 rounded-full bg-purple-500 ${totalReview > 0 ? 'animate-ping' : ''}`}></span>
-              <span>Chờ duyệt</span>
-            </div>
-            <div className="text-2xl font-black font-mono text-purple-800 mt-1">{totalReview}</div>
-            <div className="text-[10px] text-purple-600/80 mt-1 font-medium">
-              {totalReview > 0 ? '⚡ Cần Admin kiểm tra duyệt' : 'Không có đơn chờ duyệt'}
-            </div>
+          <div className="bg-white px-5 py-4">
+            <dt className="text-[13px] font-medium text-slate-600">Chờ duyệt</dt>
+            <dd className={`mt-1 text-[28px] leading-none font-semibold tabular-nums ${totalReview > 0 ? 'text-purple-700' : 'text-slate-900'}`}>{totalReview}</dd>
+            <dd className="mt-2 text-xs text-slate-500">{totalReview > 0 ? 'Cần admin kiểm tra' : 'Không có đơn chờ duyệt'}</dd>
           </div>
 
-          <div className={`rounded-xl border p-4 shadow-2xs transition-all ${
-            totalFix > 0
-              ? 'border-orange-300 bg-orange-50/80'
-              : 'border-slate-200 bg-white'
-          }`}>
-            <div className="text-[11px] font-bold text-orange-700 uppercase tracking-wider flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-orange-500"></span>
-              <span>Cần Sửa (Fix)</span>
-            </div>
-            <div className="text-2xl font-black font-mono text-orange-800 mt-1">{totalFix}</div>
-            <div className="text-[10px] text-orange-600/80 mt-1 font-medium">Đang chờ Designer sửa lại</div>
+          <div className="bg-white px-5 py-4">
+            <dt className="text-[13px] font-medium text-slate-600">Cần sửa</dt>
+            <dd className={`mt-1 text-[28px] leading-none font-semibold tabular-nums ${totalFix > 0 ? 'text-orange-700' : 'text-slate-900'}`}>{totalFix}</dd>
+            <dd className="mt-2 text-xs text-slate-500">{totalFix > 0 ? 'Đang chờ designer sửa lại' : 'Không có đơn Fix'}</dd>
           </div>
 
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-2xs">
-            <div className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-emerald-500"></span>
-              <span>Hoàn Thành (Done)</span>
-            </div>
-            <div className="text-2xl font-black font-mono text-emerald-800 mt-1">{totalDone}</div>
-            <div className="text-[10px] text-emerald-600/80 mt-1 font-medium">Đã kiểm tra & hoàn tất</div>
+          <div className="bg-white px-5 py-4">
+            <dt className="text-[13px] font-medium text-slate-600">Hoàn thành</dt>
+            <dd className="mt-1 text-[28px] leading-none font-semibold tabular-nums text-slate-900">{totalDone}</dd>
+            <dd className="mt-2 text-xs text-slate-500">Đã kiểm tra xong</dd>
           </div>
-        </div>
+        </dl>
 
         {/* Filter Bar */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
