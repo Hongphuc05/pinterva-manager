@@ -18,6 +18,8 @@ dependencies = [
   "itsdangerous>=2.2",
   "playwright>=1.46",
   "redis>=5.0",
+  # kombu's redis transport imports packaging without declaring it (kombu 5.6 + redis 7)
+  "packaging>=24",
   "google-api-python-client>=2.140",
   "google-auth>=2.34",
   "python-multipart>=0.0.9",
