@@ -14,7 +14,10 @@ COPY pyproject.toml ./
 
 # 2. Extract dependencies from pyproject.toml and install them + Playwright Chromium
 # This layer is heavily cached and will NOT be invalidated when application code changes.
-RUN python -c "import tomllib; f = open('pyproject.toml', 'rb'); data = tomllib.load(f); print('\n'.join(data['project']['dependencies']))" > /tmp/requirements.txt \
+# libatomic1: Playwright's bundled Node (1.65+) links against it and slim images lack it; without it
+# `playwright install` fails before it can install Chromium's own dependencies.
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* \
+    && python -c "import tomllib; f = open('pyproject.toml', 'rb'); data = tomllib.load(f); print('\n'.join(data['project']['dependencies']))" > /tmp/requirements.txt \
     && pip install -r /tmp/requirements.txt \
     && playwright install --with-deps chromium \
     && rm /tmp/requirements.txt \
