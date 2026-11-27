@@ -217,7 +217,7 @@ class FakePrinterval:
 
     def update_order_status(self, row_id, status, locale, extra=None):
         self.calls.append(("status", status, locale, extra))
-        return self.status_ok
+        return self.status_ok or status == "doing"  # refusals under test are about leaving for Review
 
 
 def _staged_and_attached(world, *sizes):
@@ -369,8 +369,10 @@ def test_leaving_fix_reads_the_chat_first_so_printerval_counts_it_read(world, mo
 
     _run(world, monkeypatch, fake)
 
-    kinds = [c[0] for c in fake.calls]
-    assert kinds.index("upload") < kinds.index("chat") < kinds.index("status")
+    # Read the chat (so Printerval lets it leave Fix), move it to Doing (uploads are taken only there:
+    # DJ4363063, 27/11), then the mockups, then Review.
+    steps = [c[0] if c[0] != "status" else f"status:{c[1]}" for c in fake.calls]
+    assert steps[steps.index("chat"):] == ["chat", "status:doing", "upload", "store", "status:review"]
 
 
 # ----------------------------------------------------------------------------- up-front template question
@@ -473,7 +475,7 @@ def test_the_review_push_carries_the_stored_answer_and_closes_the_question(world
 
     _run(world, monkeypatch, fake)
 
-    assert [c[3] for c in fake.calls if c[0] == "status"] == [
+    assert [c[3] for c in fake.calls if c[:2] == ("status", "review")] == [
         {"template_confirm": "disagree", "template_confirm_note": "Chỉ đổi màu", "fix_done_ui": 1}
     ]
     assert world.order.fix_template_confirm["sent_at"]
@@ -487,7 +489,7 @@ def test_an_answer_for_an_older_round_is_not_sent_for_a_newer_question(world, mo
 
     _run(world, monkeypatch, fake)
 
-    assert [c[3] for c in fake.calls if c[0] == "status"] == [{"fix_done_ui": 1}]  # no stale answer
+    assert [c[3] for c in fake.calls if c[:2] == ("status", "review")] == [{"fix_done_ui": 1}]  # no stale answer
     assert tpl.open_request(world.order)["decision"] == "agree"  # still open, not marked sent
 
 
@@ -572,8 +574,9 @@ def test_resubmitting_a_fix_needs_what_was_fixed_and_the_push_sends_it(client, w
 
     fake = FakePrinterval(row={**_fix_row(), "outsource_fix_template": None})
     _run(world, monkeypatch, fake)
-    assert [c[3] for c in fake.calls if c[0] == "status"] == [
-        {"fix_done_note": "Sửa lại font tên ở mặt trước", "fix_done_ui": 1}
+    assert [(c[1], c[3]) for c in fake.calls if c[0] == "status"] == [
+        ("doing", {"fix_done_ui": 1}),  # to take the mockup
+        ("review", {"fix_done_note": "Sửa lại font tên ở mặt trước", "fix_done_ui": 1}),
     ]
     assert world.order.printerval_status == "review" and world.order.fix_done_note is None  # sent, cleared
 
@@ -600,7 +603,7 @@ def test_printerval_still_refusing_the_note_asks_admin_and_is_not_a_new_fix(clie
 
     _run(world, monkeypatch, fake)
 
-    assert len([c for c in fake.calls if c[0] == "status"]) == 1  # not retried: a person has to write it
+    assert len([c for c in fake.calls if c[:2] == ("status", "review")]) == 1  # not retried: a person has to write it
     alert = world.session.query(DeadLetter).filter(DeadLetter.payload["order_id"].astext == str(world.order.id)).one()
     assert alert.payload["kind"] == "fix_done_note" and "kèm link design" in alert.payload["error"]
     world.order.status_changed_at = datetime.now(UTC) - timedelta(hours=2)  # well past the 30-minute grace
@@ -623,3 +626,64 @@ def test_printerval_still_refusing_the_note_asks_admin_and_is_not_a_new_fix(clie
     assert too_short.status_code == 422
     assert client.post(f"/api/orders/{world.order.id}/printerval-fix-done-note", headers=_h(world.designer),
                        json={"note": "Sửa font chữ mặt trước", "request_id": "r3"}).status_code == 403
+
+
+def test_a_job_not_in_the_mirrored_queue_is_looked_up_everywhere_for_its_locale(world, monkeypatch):
+    """DJ4342910: looked up only under a stale status, the push went out with locale "en", which
+    Printerval refuses ("Cơ sở dữ liệu dành cho thị trường en không tồn tại")."""
+    world.order.state = OrderState.QC_PENDING.value
+    world.order.printerval_status = "fix"
+    world.session.commit()
+    fake = FakePrinterval(row={"id": 4170001, "local_code": "uk", "status": "doing", "designs": []})
+    real_find = fake.find_order
+    fake.find_order = lambda code, statuses=(): real_find(code, statuses) if not statuses else None
+
+    _run(world, monkeypatch, fake)
+
+    assert [c[2] for c in fake.calls if c[0] == "status"] == ["uk"]
+
+
+def test_printervals_buyer_note_question_waits_for_the_admin_then_goes_with_the_answer(client, world, monkeypatch):
+    """Since 18/11 Printerval refuses Review on an order with a buyer's note until someone says whether the
+    design follows it (DJ4373192 and six more)."""
+    from app.application.status_sync import _is_new_fix
+
+    world.order.state = OrderState.QC_PENDING.value
+    world.session.commit()
+    fake = FakePrinterval(status_ok=False, refusal_body={
+        "status": "fail", "code": "need_customer_request_answer", "job_id": 4170001,
+        "delivery_note": "Name: Jude, number 7", "message": "Đơn có ghi chú riêng của khách"})
+    monkeypatch.setattr(tasks.sync_order_review_to_printerval_task, "retry",
+                        lambda **_k: pytest.fail("a question for a person must not be retried"))
+
+    _run(world, monkeypatch, fake)
+
+    alert = world.session.query(DeadLetter).filter(DeadLetter.payload["order_id"].astext == str(world.order.id)).one()
+    assert alert.payload["kind"] == "customer_request" and alert.payload["delivery_note"] == "Name: Jude, number 7"
+    world.order.printerval_status = "fix"
+    world.order.status_changed_at = datetime.now(UTC) - timedelta(hours=2)
+    world.session.commit()
+    assert _is_new_fix(world.order, world.platform) is False  # waiting for the answer, not a new Fix
+
+    detail = client.get(f"/api/orders/{world.order.id}", headers=_h(world.admin)).json()["order"]
+    assert detail["customer_request_question"]["delivery_note"] == "Name: Jude, number 7"
+    designer_view = client.get(f"/api/orders/{world.order.id}", headers=_h(world.designer)).json()["order"]
+    assert not designer_view.get("customer_request_question")
+
+    url = f"/api/orders/{world.order.id}/printerval-customer-request"
+    assert client.post(url, headers=_h(world.designer), json={"answer": "no", "request_id": "d"}).status_code == 403
+    assert client.post(url, headers=_h(world.admin), json={"answer": "yes", "note": " ", "request_id": "r0"}).status_code == 422
+    queued = []
+    monkeypatch.setattr(tasks.sync_order_review_to_printerval_task, "delay", lambda *a, **k: queued.append((a, k)))
+    ok = client.post(url, headers=_h(world.admin), json={"answer": "yes", "note": "In tên Jude + số 7", "request_id": "r1"})
+    assert ok.status_code == 200
+    answer = {"customer_request_answer": "yes", "customer_request_answer_note": "In tên Jude + số 7"}
+    assert queued[0][1]["customer_request"] == answer and queued[0][1]["alert_id"] == str(alert.id)
+
+    world.order.printerval_status = "review"
+    world.session.commit()
+    again = FakePrinterval()
+    _run(world, monkeypatch, again, customer_request=answer, alert_id=str(alert.id))
+    assert [c[3] for c in again.calls if c[0] == "status"] == [{**answer, "fix_done_ui": 1}]
+    world.session.refresh(alert)
+    assert alert.resolved_at is not None

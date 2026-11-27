@@ -81,7 +81,7 @@ def recent_alerts(session: Session, *, platform_id: uuid.UUID, since: datetime, 
     return out
 
 
-PUSH_QUESTIONS = ("template_confirm", "fix_done_note")
+PUSH_QUESTIONS = ("template_confirm", "fix_done_note", "customer_request")
 
 
 def pending_push_question(session: Session, order: Order, *kinds: str) -> DeadLetter | None:

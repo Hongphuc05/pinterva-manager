@@ -43,6 +43,7 @@ import { PrintervalChatCard } from '../components/PrintervalChatCard'
 import { MockupPicker, SubmittedMockups } from '../components/MockupImages'
 import { FixTemplateConfirmCard, type FixTemplateConfirm } from '../components/FixTemplateConfirmCard'
 import { FixDoneNoteCard, type FixDoneNoteRequest } from '../components/FixDoneNoteCard'
+import { CustomerRequestCard, type CustomerRequestQuestion } from '../components/CustomerRequestCard'
 import { fixDoneNoteError } from '../utils/fixDoneNote'
 
 type ResultVersion = {
@@ -78,6 +79,7 @@ type OrderDetail = {
   fix_reason?: string | null
   fix_template_confirm?: FixTemplateConfirm | null
   fix_done_note_request?: FixDoneNoteRequest | null
+  customer_request_question?: CustomerRequestQuestion | null
   fix_approved_by_admin?: boolean
   fix_rejected_by_admin?: boolean
   fix_return_count?: number
@@ -1252,6 +1254,9 @@ export function OrderDetailPage() {
           </div>
         )}
 
+        {isAdmin && order.customer_request_question && (
+          <CustomerRequestCard orderId={order.id} question={order.customer_request_question} onDone={() => void loadOrderDetail()} />
+        )}
         {isAdmin && order.fix_done_note_request && (
           <FixDoneNoteCard orderId={order.id} request={order.fix_done_note_request} onDone={() => void loadOrderDetail()} />
         )}

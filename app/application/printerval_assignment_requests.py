@@ -80,6 +80,10 @@ def create_request(
     return request
 
 
+# The web's default Printerval Designer (DEFAULT_PLATFORM_DES in OrdersListPage / QuickDistributeModal).
+WEB_DEFAULT_DESIGNER = "nguyễn thị thúy hường 2d"
+
+
 def _match_designer_option(requested: str, available: list[str]) -> str | None:
     if not requested or not available:
         return None
@@ -137,6 +141,10 @@ def execute_request(
             target_designer_opt = request.designer_option
             if available_designers:
                 matched_designer = _match_designer_option(request.designer_option, available_designers)
+                if not matched_designer and request.designer_option.strip().lower() == WEB_DEFAULT_DESIGNER:
+                    # The web's "Mặc định" is the main Designer of the first platform; on another platform
+                    # it means that platform's own main one, listed first by Printerval.
+                    matched_designer = available_designers[0]
                 if not matched_designer:
                     # If this specific designer is no longer available on this platform, fail fast
                     return _fail(

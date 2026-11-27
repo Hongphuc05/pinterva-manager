@@ -70,6 +70,7 @@ from app.application.assignment_commands import (
 )
 from app.application.concurrency import lock_order_for_command
 from app.application.crawl import DiscoverFailedError, refresh_order_detail, scan_orders_fast
+from app.application.customer_request import CustomerRequestError, answer_customer_request
 from app.application.fix_done_note import FixDoneNoteError, answer_fix_done_note, require_note
 from app.application.fix_template_confirm import (
     TemplateConfirmError,
@@ -757,6 +758,8 @@ class OrderDetailOut(BaseModel):
     fix_template_confirm: dict | None = None
     # Admin only: Printerval refused the Review push for want of "Đã sửa gì" ({message, requested_at}).
     fix_done_note_request: dict | None = None
+    # Admin only: Printerval asks whether the design follows the buyer's note ({delivery_note, requested_at}).
+    customer_request_question: dict | None = None
     id: uuid.UUID
     version: int
     external_order_id: str
@@ -1974,6 +1977,12 @@ def api_order_detail(
                 "message": (asked.payload or {}).get("error"),
                 "requested_at": asked.created_at,
             }
+        asked = pending_push_question(db, order, "customer_request")
+        if asked is not None:
+            order_out.customer_request_question = {
+                "delivery_note": (asked.payload or {}).get("delivery_note") or "",
+                "requested_at": asked.created_at,
+            }
     if not is_admin:
         order_out = sanitize_order_detail_for_designer(order_out)
         history_out = []
@@ -2966,6 +2975,45 @@ def api_write_fix_done_note(
         )
     except Exception as exc:
         logger.exception('Failed to enqueue the Review push after "Đã sửa gì" for %s', result["order_code"])
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Đã ghi nhưng chưa gửi được lên Printerval, thử lại sau"
+        ) from exc
+    return {"ok": True, "order_id": result["order_id"]}
+
+
+class CustomerRequestAnswer(BaseModel):
+    answer: str = Field(pattern="^(yes|no)$")
+    note: str | None = Field(default=None, max_length=1000)
+    request_id: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/orders/{order_id}/printerval-customer-request")
+def api_answer_customer_request(
+    order_id: uuid.UUID,
+    payload: CustomerRequestAnswer,
+    user: User = Depends(require_role(ROLE_ADMIN)),
+    platform_id: uuid.UUID = Depends(get_current_platform_id),
+    db: Session = Depends(get_db),
+):
+    """Answer Printerval's "did the design follow the buyer's note?" and send the order to Review again."""
+    try:
+        result = answer_customer_request(
+            db, order_id=order_id, platform_id=platform_id, admin=user,
+            answer=payload.answer, note=payload.note, request_id=payload.request_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except CustomerRequestError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    try:
+        from app.workers.assignment_sync_tasks import sync_order_review_to_printerval_task
+
+        sync_order_review_to_printerval_task.delay(
+            result["order_id"], None, result["target_status"],
+            expected_state=result["state"], customer_request=result["fields"], alert_id=result["alert_id"],
+        )
+    except Exception as exc:
+        logger.exception("Failed to enqueue the Review push after the buyer-note answer for %s", result["order_code"])
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "Đã ghi nhưng chưa gửi được lên Printerval, thử lại sau"
         ) from exc

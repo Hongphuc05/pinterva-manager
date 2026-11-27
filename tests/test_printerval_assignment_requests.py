@@ -316,3 +316,26 @@ def test_requests_stuck_pending_are_ended_as_failed_and_shown_to_admin(db_sessio
     assert fresh.lifecycle == "pending"  # still within its normal run time
     alert = db_session.query(DeadLetter).filter_by(source="printerval.write_failed").one()
     assert alert.payload["order_code"] == "DJ0000066"
+
+
+def test_the_webs_default_designer_means_the_main_designer_of_another_mother_account(db_session):
+    """24/11: Chia đơn nhanh sent the first account's default Designer for orders of the "trangca" account,
+    which Printerval does not have; all seven failed."""
+    platform = _platform()
+    platform.printerval_designer_options = ["Nguyễn Thị Huyền Trang", "Trang Ca"]
+    designer = _designer()
+    db_session.add_all([platform, designer])
+    db_session.flush()
+    order = Order(external_order_id="DJ0000009", platform_id=platform.id, state=OrderState.ASSIGNED.value)
+    db_session.add(order)
+    db_session.commit()
+    adapter = FakePrintervalAdapter()
+    adapter.add_order(external_order_id=order.external_order_id, product_name="Mug", designer=None, status="Waiting")
+
+    default = create_request(db_session, order=order, internal_designer=designer, platform_id=platform.id,
+                             designer_option="nguyễn thị thúy hường 2d", target_status="Doing")
+    assert execute_request(db_session, adapter, default)["designer"] == "Nguyễn Thị Huyền Trang"
+
+    stale = create_request(db_session, order=order, internal_designer=designer, platform_id=platform.id,
+                           designer_option="Someone Gone", target_status="Doing")
+    assert execute_request(db_session, adapter, stale)["lifecycle"] == "failed"  # a real pick still fails fast

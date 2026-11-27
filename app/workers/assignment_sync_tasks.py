@@ -218,20 +218,26 @@ REVIEW_SYNC_TIMEOUT_SECONDS = 60.0
 class ReviewSyncFailed(Exception):
     """The Review/note write did not go through. ``retryable`` is False when retrying cannot help."""
 
-    def __init__(self, message: str, *, error_class: str, retryable: bool = True, fix_template: dict | None = None):
+    def __init__(self, message: str, *, error_class: str, retryable: bool = True, fix_template: dict | None = None,
+                 details: dict | None = None):
         super().__init__(message)
         self.error_class = error_class
         self.retryable = retryable
         # Set when Printerval asks to confirm a Fix raised for "Đổi template" (see update_order_status).
         self.fix_template = fix_template
+        # What Printerval sent with a question for a person (e.g. the buyer's note), kept on the alert.
+        self.details = details
 
 
 TEMPLATE_CONFIRM = "TEMPLATE_CONFIRM"
 FIX_DONE_NOTE = "FIX_DONE_NOTE"
+CUSTOMER_REQUEST = "CUSTOMER_REQUEST"
+CUSTOMER_REQUEST_CODE = "need_customer_request_answer"
 
 
 def _push_review(client: PrintervalApiClient, order: Order, note_outsource: str | None, target_status: str,
-                 is_still_expected, template_confirm: dict | None = None) -> bool:
+                 is_still_expected, template_confirm: dict | None = None,
+                 customer_request: dict | None = None) -> bool:
     """One attempt over the HTTP API. Returns False when the order moved on (stale job, nothing done)."""
 
     client.login()
@@ -245,6 +251,10 @@ def _push_review(client: PrintervalApiClient, order: Order, note_outsource: str 
         # the code, the row is needed just for its locale (us, uk, fr...). A slow or missing
         # lookup must not block the write.
         row = client.find_order(code, statuses=((order.printerval_status or "doing").lower(),))
+        if row is None:
+            # Our mirror of its status can lag: look in every queue rather than write with a locale
+            # Printerval does not have ("Cơ sở dữ liệu dành cho thị trường en không tồn tại").
+            row = client.find_order(code)
         if row:
             row_id = int(row.get("id") or row_id)
             locale = row.get("local_code") or locale
@@ -259,27 +269,36 @@ def _push_review(client: PrintervalApiClient, order: Order, note_outsource: str 
             raise ReviewSyncFailed("Printerval không nhận ghi chú (note outsource)", error_class="UNKNOWN_OUTCOME")
         logger.info("HTTP update_order_note_outsource for %s: True", code)
 
+    # Where the job really is on Printerval (its row), else our mirror of it.
+    current = str((row or {}).get("status") or order.printerval_status or "").lower()
+    leaving_fix = current == "fix"
     if target_status and target_status.lower() == "review":
-        if not _push_design_images(client, order, row, is_still_expected):
-            return False
-        if (order.printerval_status or "").lower() == "fix":
+        if leaving_fix:
             # Printerval keeps a Fix job in Fix while QC's chat messages are unread (19/10 rule);
             # reading the chat marks them read for the team. A failure here is left to Printerval's answer.
             try:
                 client.fetch_chat_messages(row_id)
             except Exception:
                 logger.warning("Could not read the chat of %s before leaving Fix", code, exc_info=True)
+        if not _push_design_images(client, order, row, is_still_expected, current, locale):
+            return False
 
     # The Admin may already have answered Printerval's "was this Fix about the template?" while accepting
     # the Fix: send that answer along so the order leaves Fix in one go.
-    if template_confirm is None and (target_status or "").lower() == "review" and (order.printerval_status or "").lower() == "fix":
+    if template_confirm is None and (target_status or "").lower() == "review" and leaving_fix:
         template_confirm = stored_template_answer(order, row)
 
     # Since 29/10 Printerval takes a job out of Fix only with "Đã sửa gì" (fix_done_note), written by whoever
     # resubmitted it. fix_done_ui=1 is what its own page sends: with it, a refusal says code=fix_done_note.
-    leaving_fix = (order.printerval_status or "").lower() == "fix"
-    fix_done_note = order.fix_done_note if leaving_fix and order.fix_done_note else None
-    extra = {**(template_confirm or {}), **({"fix_done_note": fix_done_note} if fix_done_note else {}), "fix_done_ui": 1}
+    # The note is stored only for a Fix resubmission and cleared once sent, so it goes along whenever set
+    # (the job may already sit in Doing, moved there to take the mockups).
+    fix_done_note = order.fix_done_note or None
+    extra = {
+        **(template_confirm or {}),
+        **({"fix_done_note": fix_done_note} if fix_done_note else {}),
+        **(customer_request or {}),
+        "fix_done_ui": 1,
+    }
 
     if target_status:
         if not is_still_expected():
@@ -298,6 +317,14 @@ def _push_review(client: PrintervalApiClient, order: Order, note_outsource: str 
                     retryable=False,
                     fix_template=refusal.get("outsource_fix_template")
                     if isinstance(refusal.get("outsource_fix_template"), dict) else {},
+                )
+            if refusal.get("code") == CUSTOMER_REQUEST_CODE:
+                # Since 18/11: the buyer left a note; a person must say whether the design follows it.
+                raise ReviewSyncFailed(
+                    "Printerval hỏi: đơn có ghi chú riêng của khách, design có sửa theo ghi chú này không",
+                    error_class=CUSTOMER_REQUEST,
+                    retryable=False,
+                    details={"delivery_note": str(refusal.get("delivery_note") or "")[:2000]},
                 )
             if refusal.get("code") == "fix_done_note":
                 # Missing or refused "Đã sửa gì": retrying the same request cannot help, a person must write it.
@@ -324,10 +351,12 @@ def _push_review(client: PrintervalApiClient, order: Order, note_outsource: str 
     return True
 
 
-def _push_design_images(client: PrintervalApiClient, order: Order, row: dict | None, is_still_expected) -> bool:
+def _push_design_images(client: PrintervalApiClient, order: Order, row: dict | None, is_still_expected,
+                        current: str = "doing", locale: str = "en") -> bool:
     """Put the submitted mockups not yet on Printerval into the job's Design column (required for
     Review since 19/10). Each image is recorded as soon as Printerval has it, so a retry never uploads
-    it twice. Returns False when the order moved on."""
+    it twice. Printerval takes uploads only on a Doing job, so a job elsewhere (Fix) is moved to Doing
+    first, as its own page makes the designer do. Returns False when the order moved on."""
     from app.application.result_images import image_path, images_to_push
 
     session = object_session(order)
@@ -343,6 +372,17 @@ def _push_design_images(client: PrintervalApiClient, order: Order, row: dict | N
         raise ReviewSyncFailed(
             "Không đọc được đơn trên Printerval để tải ảnh mockup", error_class="TRANSIENT_NETWORK"
         )
+    current = str(row.get("status") or current or "").lower()
+    if current and current != "doing":
+        # "Yêu cầu chuyển trạng thái job về doing khi cần upload design!" otherwise. Leaving Fix for Doing
+        # needs no "Đã sửa gì" (that comes with the Review push right after).
+        if not client.update_order_status(int(row.get("id")), "doing", locale, extra={"fix_done_ui": 1}):
+            raise ReviewSyncFailed(
+                "Printerval không cho chuyển đơn về Doing để tải ảnh mockup"
+                + (f" ({client.last_status_error})" if getattr(client, "last_status_error", "") else ""),
+                error_class="UNKNOWN_OUTCOME",
+            )
+        logger.info("%s moved to Doing on Printerval to take the mockups", order.external_order_id)
     has_designs = bool(row.get("designs"))
     for image in images:
         path = image_path(image)
@@ -380,6 +420,7 @@ def sync_order_review_to_printerval_task(
     expected_state: str | None = None,
     expected_fix_approved: bool | None = None,
     template_confirm: dict | None = None,
+    customer_request: dict | None = None,
     alert_id: str | None = None,
     last_error: str | None = None,
 ) -> None:
@@ -460,7 +501,7 @@ def sync_order_review_to_printerval_task(
                 timeout=REVIEW_SYNC_TIMEOUT_SECONDS,
             ) as client:
                 if _push_review(client, order, note_outsource, target_status, is_still_expected,
-                                template_confirm=template_confirm):
+                                template_confirm=template_confirm, customer_request=customer_request):
                     if alert_id:
                         alert = session.get(DeadLetter, uuid.UUID(alert_id))
                         if alert is not None and alert.resolved_at is None:
@@ -515,6 +556,16 @@ def _review_sync_gave_up(session, order: Order, action: str, target_status: str 
             session, order, action=action, error=str(failure), error_class=TEMPLATE_CONFIRM,
             manual=f"mở đơn {order.external_order_id} trên Tacahu và xác nhận Fix có phải do đổi template không",
             extra={"kind": "template_confirm", "target_status": target_status, "fix_template": failure.fix_template or {}},
+        )
+        return
+    if failure.error_class == CUSTOMER_REQUEST:
+        logger.warning("Review sync for %s waits for the answer about the buyer's note", order.external_order_id)
+        from app.application.printerval_alerts import record_write_failure
+
+        record_write_failure(
+            session, order, action=action, error=str(failure), error_class=CUSTOMER_REQUEST,
+            manual=f"mở đơn {order.external_order_id} trên Tacahu và trả lời design có sửa theo ghi chú của khách không",
+            extra={"kind": "customer_request", "target_status": target_status, **(failure.details or {})},
         )
         return
     if failure.error_class == FIX_DONE_NOTE:
