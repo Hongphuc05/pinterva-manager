@@ -613,7 +613,7 @@ export function OrdersListPage() {
         }
       })
       .catch((err) => {
-        setPlatformDesigners([DEFAULT_PLATFORM_DES])
+        setPlatformDesigners([])
         setSelectedPlatformDesigner(assigningOrder.platform_designer || DEFAULT_PLATFORM_DES)
         setError(err instanceof ApiError ? err.message : 'Không tải được danh sách Designer Print.')
       })
@@ -640,7 +640,7 @@ export function OrdersListPage() {
         }
       })
       .catch(() => {
-        setPlatformDesigners([DEFAULT_PLATFORM_DES])
+        setPlatformDesigners([])
         setBulkPlatformDesigner(DEFAULT_PLATFORM_DES)
       })
       .finally(() => setLoadingPlatformOptions(false))
@@ -2381,9 +2381,12 @@ export function OrdersListPage() {
               disabled={loadingPlatformOptions}
               className="bg-white text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-lg border border-white/30 focus:outline-none shadow-xs disabled:opacity-60"
             >
-              <option value={DEFAULT_PLATFORM_DES}>{DEFAULT_PLATFORM_DES} (Mặc định)</option>
-              {platformDesigners.filter((d) => d !== DEFAULT_PLATFORM_DES).map((designer) => (
-                <option key={designer} value={designer}>{designer}</option>
+              {/* Each mother account lists its main Designer first; the server maps DEFAULT_PLATFORM_DES to it too */}
+              {platformDesigners.length === 0 && (
+                <option value={DEFAULT_PLATFORM_DES}>Designer chính của acc mẹ (Mặc định)</option>
+              )}
+              {platformDesigners.map((designer, index) => (
+                <option key={designer} value={designer}>{designer}{index === 0 ? ' (Mặc định)' : ''}</option>
               ))}
             </select>
 
@@ -3800,9 +3803,12 @@ export function OrdersListPage() {
                   disabled={loadingPlatformOptions}
                   className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0052CC]/20 focus:border-[#0052CC] disabled:bg-slate-100"
                 >
-                  <option value={DEFAULT_PLATFORM_DES}>{DEFAULT_PLATFORM_DES} (Mặc định)</option>
-                  {platformDesigners.filter((d) => d !== DEFAULT_PLATFORM_DES).map((designer) => (
-                    <option key={designer} value={designer}>{designer}</option>
+                  {/* Each mother account lists its main Designer first; the server maps DEFAULT_PLATFORM_DES to it too */}
+                  {platformDesigners.length === 0 && (
+                    <option value={DEFAULT_PLATFORM_DES}>Designer chính của acc mẹ (Mặc định)</option>
+                  )}
+                  {platformDesigners.map((designer, index) => (
+                    <option key={designer} value={designer}>{designer}{index === 0 ? ' (Mặc định)' : ''}</option>
                   ))}
                 </select>
               </div>

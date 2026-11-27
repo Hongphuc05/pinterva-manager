@@ -10,7 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # 1. First copy only dependency definition files to maximize Docker Layer Cache
-COPY pyproject.toml ./
+COPY pyproject.toml constraints.txt ./
 
 # 2. Extract dependencies from pyproject.toml and install them + Playwright Chromium
 # This layer is heavily cached and will NOT be invalidated when application code changes.
@@ -18,7 +18,7 @@ COPY pyproject.toml ./
 # `playwright install` fails before it can install Chromium's own dependencies.
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* \
     && python -c "import tomllib; f = open('pyproject.toml', 'rb'); data = tomllib.load(f); print('\n'.join(data['project']['dependencies']))" > /tmp/requirements.txt \
-    && pip install -r /tmp/requirements.txt \
+    && pip install -r /tmp/requirements.txt -c constraints.txt \
     && playwright install --with-deps chromium \
     && rm /tmp/requirements.txt \
     && groupadd --gid 10001 app \
