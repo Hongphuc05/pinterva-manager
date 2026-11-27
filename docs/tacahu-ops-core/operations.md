@@ -26,6 +26,13 @@ SPA/API local thường ở `http://localhost:8000`. Xem cấu hình compose th�
   backup asset; preflight sẽ chặn deploy nếu thư mục host chưa được tạo.
 - Nếu build SPA mới, deploy cả `frontend/dist`; code local đã pass build không đồng nghĩa
   website production đã nhận bundle mới.
+- Image production build từ **`Dockerfile.production`** (không phải `Dockerfile`, file đó cho
+  runtime không có SPA) — sửa build thì sửa cả hai. Cần `libatomic1` cho Node của Playwright ≥ 1.65.
+- Version Python được ghim ở `constraints.txt` (pip freeze của image đang chạy, 28/11/2026); build
+  cài `pip install -r <deps pyproject> -c constraints.txt`. Thêm/nâng thư viện: sửa `pyproject.toml`
+  **và** `constraints.txt`, build thử, chạy test. Lý do: 27/11 build lại kéo kombu/redis mới, thiếu
+  `packaging`, mọi worker Celery chết ~10 phút (API vẫn healthy — sau deploy luôn xem
+  `celery-general`/`celery-assignment` có log `ready`, không chỉ health API).
 
 ### Thiết lập routing Bot Telegram cho Designer
 
