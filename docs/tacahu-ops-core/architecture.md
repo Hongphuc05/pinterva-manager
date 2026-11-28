@@ -45,7 +45,7 @@ Admin vẫn dùng chat riêng hiện hành và các state/approval vẫn do API/
 
 Admin và Support làm việc **xuyên acc mẹ** với một lần nối bot: tin cho Admin (`_get_admin_chat_ids`)
 và tin lô mới cho Support gửi cho mọi tài khoản role đó, không lọc theo `users.platform_id`; dòng đầu
-tin ghi tên acc mẹ (`🏢 <tên>`). Nút Telegram mang acc mẹ của nó trong payload (vd `/check` có một nút
+tin ghi tên acc mẹ (`🏢 <tên>`). Một chat nối với nhiều tài khoản cùng role (vd `admin` và `thuyhuong`) chỉ nhận mỗi tin một lần. Nút Telegram mang acc mẹ của nó trong payload (vd `/check` có một nút
 **Có** cho mỗi acc), không suy ra từ acc của người bấm.
 
 ### Support duplicate-image comparison

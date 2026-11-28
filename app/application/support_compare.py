@@ -327,7 +327,7 @@ def supersede_support_check_siblings(session: Session, action_log: TelegramActio
 def _support_recipients(session: Session, platform_id: uuid.UUID) -> list[User]:
     """Return active Support Telegram accounts. Support checks duplicates for every mother account
     (it switches account on the web), so ``platform_id`` does not narrow the list; messages name it."""
-    return (
+    users = (
         session.query(User)
         .filter(
             User.role == ROLE_SUPPORT,
@@ -338,6 +338,8 @@ def _support_recipients(session: Session, platform_id: uuid.UUID) -> list[User]:
         .order_by(User.id)
         .all()
     )
+    # One chat linked to several Support accounts gets the notice once.
+    return list({str(u.telegram_chat_id): u for u in reversed(users)}.values())[::-1]
 
 
 def platform_name(session: Session, platform_id: uuid.UUID | None) -> str:

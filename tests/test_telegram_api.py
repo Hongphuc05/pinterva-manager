@@ -718,3 +718,19 @@ def test_admin_alerts_reach_every_admin_and_name_the_mother_account(db_session):
 
     assert "445566" in _get_admin_chat_ids(db_session, trangca.id)
     assert _platform_line(db_session, trangca.id) == "🏢 <b>Acc Mẹ: trangca</b>\n"
+
+
+def test_a_chat_linked_to_two_admin_accounts_gets_each_alert_once(db_session):
+    """29/11: "admin" and "thuyhuong" share one Telegram chat and every alert arrived twice."""
+    from app.application.telegram_service import _get_admin_chat_ids
+
+    platform = Platform(name="Acc Mẹ: chung", account_username="chung@print.com", is_active=True)
+    db_session.add(platform)
+    db_session.flush()
+    for username in ("admin-one", "admin-two"):
+        db_session.add(User(username=username, full_name=username, role="admin", password_hash=hash_password("p"),
+                            telegram_chat_id="909090", telegram_notifications_enabled=True, active=True,
+                            platform_id=platform.id))
+    db_session.commit()
+
+    assert _get_admin_chat_ids(db_session, platform.id).count("909090") == 1

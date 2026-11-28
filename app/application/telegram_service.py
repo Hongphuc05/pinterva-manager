@@ -718,7 +718,8 @@ def _get_admin_chat_ids(session: Session, platform_id: uuid.UUID | None = None) 
             User.telegram_notifications_enabled.is_(True),
         )
     )
-    return [cid for (cid,) in query.all() if cid]
+    # One chat linked to several Admin accounts (e.g. "admin" and "thuyhuong") gets each alert once.
+    return list(dict.fromkeys(cid for (cid,) in query.order_by(User.id).all() if cid))
 
 
 def _platform_line(session: Session, platform_id: uuid.UUID | None) -> str:
