@@ -71,10 +71,11 @@ class User(Base):
             "telegram_delivery_mode IN ('private', 'group')",
             name="ck_users_telegram_delivery_mode",
         ),
+        # Not unique: the same person's accounts (one per mother account) may share a group; the
+        # Telegram admin API allows that only for accounts linked to the same private chat.
         Index(
-            "uq_users_telegram_group_chat_id",
+            "ix_users_telegram_group_chat_id",
             "telegram_group_chat_id",
-            unique=True,
             postgresql_where=text("telegram_group_chat_id IS NOT NULL"),
         ),
         # Two different platforms (Acc Mẹ) may each have their own "admin"/"des1"/etc — the

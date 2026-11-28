@@ -373,3 +373,31 @@ def test_support_compare_captions_use_the_editable_templates(db_session):
     assert "DJ &lt;old&gt;" in old_caption
     assert "TRUNG &amp; nghi vấn" in old_caption
     assert "0.9234" in old_caption
+
+
+def test_one_persons_accounts_on_two_mother_accounts_share_one_group(client: TestClient, db_session):
+    """29/11: a designer has an account per mother account, one Telegram and one group for both."""
+    home, admin = _admin_and_platform(db_session, suffix="share-home")
+    other = Platform(name="Telegram share other", account_username="share-other@example.com", is_active=True)
+    db_session.add(other)
+    db_session.flush()
+    on_home = User(username="thuong", full_name="Thương", role="designer", password_hash=hash_password("p"),
+                   platform_id=home.id, telegram_chat_id="private-thuong", telegram_group_chat_id="-1004004004",
+                   telegram_group_verified=True, telegram_group_title="Nhóm Thương")
+    on_other = User(username="thuong", full_name="Thương", role="designer", password_hash=hash_password("p"),
+                    platform_id=other.id, telegram_chat_id="private-thuong")
+    stranger = User(username="khac", full_name="Người khác", role="designer", password_hash=hash_password("p"),
+                    platform_id=other.id, telegram_chat_id="private-khac")
+    db_session.add_all([on_home, on_other, stranger])
+    db_session.commit()
+    headers = {**_auth(admin), "X-Platform-Id": str(other.id)}
+
+    shared = client.put(f"/api/telegram/admin/designers/{on_other.id}/group", headers=headers,
+                        json={"group_chat_id": "-1004004004"})
+    assert shared.status_code == 200, shared.text
+    db_session.refresh(on_other)
+    assert on_other.telegram_group_verified and on_other.telegram_group_title == "Nhóm Thương"  # no second verify
+
+    refused = client.put(f"/api/telegram/admin/designers/{stranger.id}/group", headers=headers,
+                         json={"group_chat_id": "-1004004004"})
+    assert refused.status_code == 409 and "thuong" in refused.json()["detail"]

@@ -238,20 +238,33 @@ def save_designer_group_chat(
     target = _designer(db, user_id, platform_id)
     if target.role == ROLE_SUPPORT:
         raise HTTPException(status.HTTP_409_CONFLICT, "Support hiện chỉ nhận candidate qua chat riêng Telegram.")
-    duplicate = (
+    # A group carries one person's orders, Fixes and pay. Several accounts may share it only when they
+    # are the same person: one account per mother account, all linked to the same private Telegram
+    # (linking needs the /start code sent from that Telegram, so it proves who holds them).
+    others = (
         db.query(User)
         .filter(User.telegram_group_chat_id == group_chat_id, User.id != target.id)
-        .one_or_none()
+        .order_by(User.id)
+        .with_for_update()
+        .all()
     )
-    if duplicate:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Group này đã được gắn cho một designer khác.")
+    strangers = [u for u in others if not (target.telegram_chat_id and u.telegram_chat_id == target.telegram_chat_id)]
+    if strangers:
+        owner = strangers[0]
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Group này đang gắn cho tài khoản {owner.full_name or owner.username} ({owner.username}). Chỉ dùng chung "
+            "group được khi các tài khoản là cùng một người: đã kết nối cùng một Telegram cá nhân với bot.",
+        )
+    sibling = next((u for u in others if u.telegram_group_verified), None)
 
     before = _designer_snapshot(target)
     target.telegram_group_chat_id = group_chat_id
-    target.telegram_group_title = None
-    target.telegram_group_type = None
-    target.telegram_group_verified = False
-    target.telegram_group_verified_at = None
+    # Already verified for the same person's other account: the same group, no need to check it twice.
+    target.telegram_group_title = sibling.telegram_group_title if sibling else None
+    target.telegram_group_type = sibling.telegram_group_type if sibling else None
+    target.telegram_group_verified = bool(sibling)
+    target.telegram_group_verified_at = sibling.telegram_group_verified_at if sibling else None
     target.telegram_group_last_error = None
     _audit(
         db,
@@ -265,7 +278,7 @@ def save_designer_group_chat(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "Group này vừa được gắn cho designer khác.") from exc
+        raise HTTPException(status.HTTP_409_CONFLICT, "Không lưu được group, thử lại.") from exc
     db.refresh(target)
     return _designer_out(target)
 

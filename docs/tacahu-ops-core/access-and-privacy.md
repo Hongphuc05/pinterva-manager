@@ -120,4 +120,10 @@ link "Link đơn trùng" Support gắn ở trang ẩn. Đơn domain standard v�
 - Dynamic values trong template được escape trước khi gửi Telegram. Nội dung test ad-hoc cũng được
   escape như text; Admin chỉ sửa body và placeholder được phép, không sửa logic callback/quyền.
 - Nếu mode `group` chưa sẵn sàng, notification designer không fallback âm thầm sang chat riêng.
+- Một group Telegram chở đơn, Fix và tiền công của **một người**. Nhiều tài khoản chỉ dùng chung một
+  group khi là cùng một người: mỗi acc mẹ một tài khoản, **cùng đã nối một Telegram cá nhân** với bot
+  (nối cần mã `/start` gửi từ chính Telegram đó). Tài khoản của người khác bị từ chối (409, nêu tài
+  khoản đang giữ group). Gắn group đã xác thực cho tài khoản thứ hai thì dùng luôn kết quả xác thực đó.
+  Ràng buộc unique `users.telegram_group_chat_id` đã bỏ (migration `c3d4e5f6a7b9`), kiểm tra nằm ở
+  `PUT /telegram/admin/designers/{id}/group`.
   Admin phải kiểm tra lỗi hoặc chuyển mode một cách rõ ràng; dữ liệu order vẫn chỉ đọc/ghi qua API.
