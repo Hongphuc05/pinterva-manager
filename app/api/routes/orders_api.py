@@ -98,6 +98,7 @@ from app.application.printerval_assignment_requests import (
     PRINTERVAL_STATUSES,
     PrintervalAssignmentValidationError,
     create_request,
+    platform_default_designer,
 )
 from app.application.printerval_chat import fix_chat_text, fix_reasons, read_fix_chat_text
 from app.application.processing_leases import acquire_processing_lease
@@ -942,6 +943,12 @@ class PrintervalOptionsResponse(BaseModel):
     designers: list[str]
     statuses: list[str]
     synced_at: datetime | None = None
+    # The mother account's default Printerval Designer ("Mặc định" in the assign dropdowns).
+    default_designer: str | None = None
+
+
+class DefaultDesignerRequest(BaseModel):
+    designer: str | None = Field(default=None, max_length=255)
 
 
 class PrintervalAssignmentPayload(BaseModel):
@@ -1299,6 +1306,54 @@ def api_printerval_options(
         designers=platform.printerval_designer_options or [],
         statuses=platform.printerval_status_options or list(PRINTERVAL_STATUSES),
         synced_at=platform.printerval_options_synced_at,
+        default_designer=platform_default_designer(platform),
+    )
+
+
+@router.get("/platforms/current/printerval-designers", response_model=PrintervalOptionsResponse)
+def api_current_platform_designers(
+    user: User = Depends(require_role("admin")),
+    platform_id: uuid.UUID = Depends(get_current_platform_id),
+    db: Session = Depends(get_db),
+):
+    """The active mother account's Printerval Designers and its default (no order needed)."""
+    platform = db.get(Platform, platform_id)
+    if platform is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Platform not found")
+    return PrintervalOptionsResponse(
+        designers=platform.printerval_designer_options or [],
+        statuses=platform.printerval_status_options or list(PRINTERVAL_STATUSES),
+        synced_at=platform.printerval_options_synced_at,
+        default_designer=platform_default_designer(platform),
+    )
+
+
+@router.put("/platforms/current/default-printerval-designer", response_model=PrintervalOptionsResponse)
+def api_set_default_printerval_designer(
+    payload: DefaultDesignerRequest,
+    user: User = Depends(require_role("admin")),
+    platform_id: uuid.UUID = Depends(get_current_platform_id),
+    db: Session = Depends(get_db),
+):
+    """Choose which Printerval Designer "Mặc định" means on the active mother account (null: first listed)."""
+    platform = db.get(Platform, platform_id)
+    if platform is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Platform not found")
+    chosen = (payload.designer or "").strip() or None
+    if chosen and chosen not in (platform.printerval_designer_options or []):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Designer này không có trong danh sách Designer Printerval của acc mẹ. Hãy tải lại danh sách trước.",
+        )
+    before = platform.default_printerval_designer
+    platform.default_printerval_designer = chosen
+    db.commit()
+    logger.info("default Printerval Designer of platform %s set by %s: %r -> %r", platform.id, user.username, before, chosen)
+    return PrintervalOptionsResponse(
+        designers=platform.printerval_designer_options or [],
+        statuses=platform.printerval_status_options or list(PRINTERVAL_STATUSES),
+        synced_at=platform.printerval_options_synced_at,
+        default_designer=platform_default_designer(platform),
     )
 
 
@@ -1338,6 +1393,7 @@ def api_refresh_printerval_options(
         designers=designers,
         statuses=platform.printerval_status_options,
         synced_at=platform.printerval_options_synced_at,
+        default_designer=platform_default_designer(platform),
     )
 
 

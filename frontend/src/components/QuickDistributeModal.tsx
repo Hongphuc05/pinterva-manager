@@ -14,6 +14,7 @@ import {
 import { apiFetch, ApiError } from '../api/client'
 import type { CheckFilter, OrderSummary, UserOption } from '../pages/OrdersListPage'
 
+// "Mặc định": the server resolves it to the default Printerval Designer of the order's own mother account.
 const DEFAULT_PLATFORM_DES = 'nguyễn thị thúy hường 2d'
 
 export type QuickDistributeModalProps = {

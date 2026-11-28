@@ -80,8 +80,28 @@ def create_request(
     return request
 
 
-# The web's default Printerval Designer (DEFAULT_PLATFORM_DES in OrdersListPage / QuickDistributeModal).
-WEB_DEFAULT_DESIGNER = "nguyễn thị thúy hường 2d"
+# "Mặc định": what the web and older code send when no particular Printerval Designer was picked. They
+# were the first mother account's own Designer, hard-coded in two spellings; on any account they mean
+# that account's default instead (platform_default_designer). Matched exactly (lowercase): the real
+# option "Nguyễn Thị Thuý Hường - 2D Prin" picked by hand is a choice, not "Mặc định".
+DEFAULT_DESIGNER = "nguyễn thị thúy hường 2d prin"
+_DEFAULT_ALIASES = {"nguyễn thị thúy hường 2d", DEFAULT_DESIGNER}
+
+
+def is_default_designer(option: str | None) -> bool:
+    """True for "no particular Designer": empty, or one of the old hard-coded defaults."""
+    return " ".join((option or "").lower().split()) in _DEFAULT_ALIASES | {""}
+
+
+def platform_default_designer(platform: Platform | None) -> str | None:
+    """The account's default Printerval Designer: the one the Admin chose, else the first listed."""
+    if platform is None:
+        return None
+    options = platform.printerval_designer_options or []
+    chosen = (platform.default_printerval_designer or "").strip()
+    if chosen and (not options or chosen in options):
+        return chosen
+    return options[0] if options else None
 
 
 def _match_designer_option(requested: str, available: list[str]) -> str | None:
@@ -140,11 +160,12 @@ def execute_request(
 
             target_designer_opt = request.designer_option
             if available_designers:
-                matched_designer = _match_designer_option(request.designer_option, available_designers)
-                if not matched_designer and request.designer_option.strip().lower() == WEB_DEFAULT_DESIGNER:
-                    # The web's "Mặc định" is the main Designer of the first platform; on another platform
-                    # it means that platform's own main one, listed first by Printerval.
-                    matched_designer = available_designers[0]
+                if is_default_designer(request.designer_option):
+                    # "Mặc định" means this order's own mother account's default, whatever account the
+                    # web or the caller had in mind (24/11 and 29/11: Chia đơn nhanh on trangca).
+                    matched_designer = platform_default_designer(platform) or available_designers[0]
+                else:
+                    matched_designer = _match_designer_option(request.designer_option, available_designers)
                 if not matched_designer:
                     # If this specific designer is no longer available on this platform, fail fast
                     return _fail(

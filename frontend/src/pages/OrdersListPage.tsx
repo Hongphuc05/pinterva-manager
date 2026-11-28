@@ -122,6 +122,7 @@ export type PlatformStatusTarget = {
 }
 
 const PLATFORM_STATUS_OPTIONS = ['Waiting', 'Doing', 'Review', 'Fix', 'Confirm', 'Done'] as const
+// "Mặc định": the server resolves it to the default Printerval Designer of the order's own mother account.
 const DEFAULT_PLATFORM_DES = 'nguyễn thị thúy hường 2d'
 const SUPPORT_CLASSIFICATION_STATES = new Set([
   'WAITING',
@@ -464,6 +465,7 @@ export function OrdersListPage() {
   const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(null)
   const [bulkDesignerId, setBulkDesignerId] = useState<string>('')
   const [bulkPlatformDesigner, setBulkPlatformDesigner] = useState(DEFAULT_PLATFORM_DES)
+  const [platformDefaultDesigner, setPlatformDefaultDesigner] = useState<string | null>(null)
   const [bulkAssigning, setBulkAssigning] = useState<boolean>(false)
   const [movingToDuplicateDomain, setMovingToDuplicateDomain] = useState(false)
   const [deleteConfirmModalOpen, setDeleteConfirmModalOpen] = useState(false)
@@ -599,15 +601,16 @@ export function OrdersListPage() {
     setSelectedUserId(matchingUser ? matchingUser.id : '')
     setSelectedPlatformDesigner(assigningOrder.platform_designer || DEFAULT_PLATFORM_DES)
     setLoadingPlatformOptions(true)
-    apiFetch<{ designers: string[]; statuses: string[] }>(
+    apiFetch<{ designers: string[]; statuses: string[]; default_designer: string | null }>(
       `/orders/${assigningOrder.id}/platform-options`
     )
       .then((result) => {
         setPlatformDesigners(result.designers)
+        setPlatformDefaultDesigner(result.default_designer)
         if (assigningOrder.platform_designer && result.designers.includes(assigningOrder.platform_designer)) {
           setSelectedPlatformDesigner(assigningOrder.platform_designer)
-        } else if (result.designers.includes(DEFAULT_PLATFORM_DES)) {
-          setSelectedPlatformDesigner(DEFAULT_PLATFORM_DES)
+        } else if (result.default_designer) {
+          setSelectedPlatformDesigner(result.default_designer)
         } else if (result.designers.length > 0) {
           setSelectedPlatformDesigner(result.designers[0])
         }
@@ -628,13 +631,14 @@ export function OrdersListPage() {
       return
     }
     setLoadingPlatformOptions(true)
-    apiFetch<{ designers: string[]; statuses: string[] }>(
+    apiFetch<{ designers: string[]; statuses: string[]; default_designer: string | null }>(
       `/orders/${firstOrderId}/platform-options`
     )
       .then((result) => {
         setPlatformDesigners(result.designers)
-        if (result.designers.includes(DEFAULT_PLATFORM_DES)) {
-          setBulkPlatformDesigner(DEFAULT_PLATFORM_DES)
+        setPlatformDefaultDesigner(result.default_designer)
+        if (result.default_designer) {
+          setBulkPlatformDesigner(result.default_designer)
         } else if (result.designers.length > 0) {
           setBulkPlatformDesigner(result.designers[0])
         }
@@ -2385,8 +2389,8 @@ export function OrdersListPage() {
               {platformDesigners.length === 0 && (
                 <option value={DEFAULT_PLATFORM_DES}>Designer chính của acc mẹ (Mặc định)</option>
               )}
-              {platformDesigners.map((designer, index) => (
-                <option key={designer} value={designer}>{designer}{index === 0 ? ' (Mặc định)' : ''}</option>
+              {platformDesigners.map((designer) => (
+                <option key={designer} value={designer}>{designer}{designer === (platformDefaultDesigner ?? platformDesigners[0]) ? ' (Mặc định)' : ''}</option>
               ))}
             </select>
 
@@ -3807,8 +3811,8 @@ export function OrdersListPage() {
                   {platformDesigners.length === 0 && (
                     <option value={DEFAULT_PLATFORM_DES}>Designer chính của acc mẹ (Mặc định)</option>
                   )}
-                  {platformDesigners.map((designer, index) => (
-                    <option key={designer} value={designer}>{designer}{index === 0 ? ' (Mặc định)' : ''}</option>
+                  {platformDesigners.map((designer) => (
+                    <option key={designer} value={designer}>{designer}{designer === (platformDefaultDesigner ?? platformDesigners[0]) ? ' (Mặc định)' : ''}</option>
                   ))}
                 </select>
               </div>

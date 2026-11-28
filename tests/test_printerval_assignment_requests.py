@@ -339,3 +339,45 @@ def test_the_webs_default_designer_means_the_main_designer_of_another_mother_acc
     stale = create_request(db_session, order=order, internal_designer=designer, platform_id=platform.id,
                            designer_option="Someone Gone", target_status="Doing")
     assert execute_request(db_session, adapter, stale)["lifecycle"] == "failed"  # a real pick still fails fast
+
+
+def test_every_spelling_of_the_old_default_means_the_orders_own_account_default(db_session):
+    """29/11: Chia đơn nhanh on trangca sent "nguyễn thị thúy hường 2d prin" (the server-side spelling)."""
+    platform = _platform()
+    platform.printerval_designer_options = ["Nguyễn Thị Huyền Trang", "Trang Ca"]
+    designer = _designer()
+    db_session.add_all([platform, designer])
+    db_session.flush()
+    order = Order(external_order_id="DJ0000010", platform_id=platform.id, state=OrderState.ASSIGNED.value)
+    db_session.add(order)
+    db_session.commit()
+    adapter = FakePrintervalAdapter()
+    adapter.add_order(external_order_id=order.external_order_id, product_name="Mug", designer=None, status="Waiting")
+
+    for spelling in ("nguyễn thị thúy hường 2d prin", "Nguyễn Thị Thúy Hường 2D", ""):
+        request = create_request(db_session, order=order, internal_designer=designer, platform_id=platform.id,
+                                 designer_option=spelling or "nguyễn thị thúy hường 2d", target_status="Doing")
+        assert execute_request(db_session, adapter, request)["designer"] == "Nguyễn Thị Huyền Trang", spelling
+
+    platform.default_printerval_designer = "Trang Ca"  # the Admin's choice wins over the first listed
+    db_session.commit()
+    request = create_request(db_session, order=order, internal_designer=designer, platform_id=platform.id,
+                             designer_option="nguyễn thị thúy hường 2d prin", target_status="Doing")
+    assert execute_request(db_session, adapter, request)["designer"] == "Trang Ca"
+
+
+def test_the_real_thuy_huong_option_picked_by_hand_is_kept(db_session):
+    platform = _platform()
+    platform.printerval_designer_options = ["Nguyễn Thị Thuý Hường - 2D Prin", "Nguyễn Thị Thuý Hường - Support"]
+    platform.default_printerval_designer = "Nguyễn Thị Thuý Hường - Support"
+    designer = _designer()
+    db_session.add_all([platform, designer])
+    db_session.flush()
+    order = Order(external_order_id="DJ0000011", platform_id=platform.id, state=OrderState.ASSIGNED.value)
+    db_session.add(order)
+    db_session.commit()
+    adapter = FakePrintervalAdapter()
+    adapter.add_order(external_order_id=order.external_order_id, product_name="Mug", designer=None, status="Waiting")
+    request = create_request(db_session, order=order, internal_designer=designer, platform_id=platform.id,
+                             designer_option="Nguyễn Thị Thuý Hường - 2D Prin", target_status="Doing")
+    assert execute_request(db_session, adapter, request)["designer"] == "Nguyễn Thị Thuý Hường - 2D Prin"

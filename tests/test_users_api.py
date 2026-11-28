@@ -561,3 +561,19 @@ def test_a_doing_job_with_no_printerval_designer_waits_for_the_duplicate_check(c
         "/api/orders/page", params={"tab": name}, headers=headers).json()["items"])
     assert tab("all") == ["DJ-CHOOSE", "DJ-NOBODY"]
     assert tab("doing") == ["DJ-TAKEN"]
+
+
+def test_admin_sets_the_default_printerval_designer_of_the_active_account(client, db_session):
+    platform = Platform(name="Default des acc", account_username="defdes@printerval.com",
+                        printerval_designer_options=["Nguyễn Thị Huyền Trang", "Trang Ca"])
+    db_session.add(platform)
+    db_session.commit()
+    _, token = _login(client, db_session, "admin", "admin_default_des")
+    headers = {"Authorization": f"Bearer {token}", "X-Platform-Id": str(platform.id)}
+
+    current = client.get("/api/platforms/current/printerval-designers", headers=headers).json()
+    assert current["default_designer"] == "Nguyễn Thị Huyền Trang"  # first listed until chosen
+    saved = client.put("/api/platforms/current/default-printerval-designer", headers=headers, json={"designer": "Trang Ca"})
+    assert saved.status_code == 200 and saved.json()["default_designer"] == "Trang Ca"
+    assert client.put("/api/platforms/current/default-printerval-designer", headers=headers,
+                      json={"designer": "Không tồn tại"}).status_code == 422

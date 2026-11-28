@@ -16,8 +16,10 @@ from app.adapters.db.models import (
 )
 from app.application.concurrency import require_expected_order_version
 from app.application.printerval_assignment_requests import (
+    DEFAULT_DESIGNER,
     PrintervalAssignmentValidationError,
     create_request,
+    is_default_designer,
     normalize_printerval_status,
 )
 from app.domain.models import OrderState
@@ -69,11 +71,10 @@ def queue_assignment_command(
     target_state = status_state_map.get(printerval_status, OrderState.IN_PROGRESS)
 
     designer_option = (printerval_designer or "").strip()
-    if designer is not None and designer.printerval_designer_option:
-        if not designer_option or designer_option.lower() == "nguyễn thị thúy hường 2d prin":
-            designer_option = designer.printerval_designer_option.strip()
-    elif not designer_option and designer is not None:
-        designer_option = "nguyễn thị thúy hường 2d prin"
+    # "Mặc định" (any spelling): the Designer's own Printerval option when set, else the default of the
+    # order's mother account, resolved when the request runs (printerval_assignment_requests).
+    if designer is not None and is_default_designer(designer_option):
+        designer_option = (designer.printerval_designer_option or "").strip() or DEFAULT_DESIGNER
 
     # The "Đổi trạng thái Print" action deliberately sends no internal or
     # Printerval Designer.  It is an external reconciliation command, not a

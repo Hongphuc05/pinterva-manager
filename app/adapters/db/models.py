@@ -40,6 +40,9 @@ class Platform(Base):
     team_outsource: Mapped[str | None] = mapped_column(String(128), nullable=True)
     session_cookie: Mapped[str | None] = mapped_column(Text, nullable=True)
     printerval_designer_options: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # The Printerval Designer orders of this mother account get when the web asks for "Mặc định"
+    # (Chia đơn nhanh, a Designer with no own option). NULL: the first of printerval_designer_options.
+    default_printerval_designer: Mapped[str | None] = mapped_column(String(255), nullable=True)
     printerval_status_options: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     printerval_options_synced_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

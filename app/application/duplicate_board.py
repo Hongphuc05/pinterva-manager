@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.adapters.db.models import Assignment, Order, Platform, ResultVersion, User, WorkflowEvent
 from app.application.concurrency import require_expected_order_version
-from app.application.printerval_assignment_requests import create_request
+from app.application.printerval_assignment_requests import DEFAULT_DESIGNER, create_request
 from app.application.sanitization import encode_proxy_url, sanitize_text
 from app.domain.access import (
     DUPLICATE_CHECK_DUPLICATE,
@@ -611,7 +611,7 @@ def move_duplicate_order(
             to_state=order.state,
         )
 
-        designer_option = (target.printerval_designer_option or "").strip() or "nguyễn thị thúy hường 2d prin"
+        designer_option = (target.printerval_designer_option or "").strip() or DEFAULT_DESIGNER
         try:
             req = create_request(
                 session,

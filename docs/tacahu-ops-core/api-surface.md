@@ -59,6 +59,12 @@ Các path vẫn giữ tên `designers` để tương thích client cũ, nhưng `
 tra trong tập recipient gồm `designer`, `designer-trello` và `support`. Support group bị từ chối
 vì callback duplicate chỉ xác thực chat riêng.
 
+### Designer Printerval mặc định của acc mẹ (Admin)
+
+- `GET /platforms/current/printerval-designers`: danh sách Designer Printerval của acc đang chọn + `default_designer`.
+- `PUT /platforms/current/default-printerval-designer` `{designer}`: chọn mặc định (phải có trong danh sách; null =
+  tên đầu). `GET /orders/{id}/platform-options` cũng trả `default_designer`.
+
 ### Telegram group dùng chung (Admin)
 
 - `GET /telegram/admin/groups`: group đã xác thực ở mọi acc mẹ, mỗi group kèm `members` (username, tên, acc mẹ).

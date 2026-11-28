@@ -64,11 +64,14 @@ transition nhưng application layer không được tự động recover.
    `IN_PROGRESS`. Assignment/status Printerval là write async, serialized trên queue
    `assignment`.
    Ô **Designer trên Printerval** chỉ nhận tên có trong danh sách của **acc mẹ** của đơn
-   (`platforms.printerval_designer_options`, mỗi acc mẹ một danh sách, tên chính đứng đầu). Dropdown
-   chia đơn gắn "(Mặc định)" cho tên đầu tiên của acc mẹ đang mở; giá trị mặc định cũ của web
-   (`nguyễn thị thúy hường 2d`, chỉ có trên acc Thúy Hường) được worker hiểu là "tên đầu tiên của acc mẹ
-   của đơn" (24/11: Chia đơn nhanh 7 đơn acc trangca bị từ chối "Designer is no longer available").
-   Tên chọn tay không có trong danh sách vẫn fail ngay, không đoán.
+   (`platforms.printerval_designer_options`, tải khi đăng nhập/cập nhật cookie acc). Mỗi acc mẹ có
+   **Designer Printerval mặc định** (`platforms.default_printerval_designer`, Admin chọn trong cài đặt Acc
+   Mẹ → acc đang dùng; chưa chọn thì là tên đầu danh sách). "Mặc định" — rỗng, hoặc các giá trị viết cứng
+   cũ `nguyễn thị thúy hường 2d` / `nguyễn thị thúy hường 2d prin` mà web (Chia đơn nhanh, chia lẻ),
+   lệnh chia đơn và Duplicate Board còn gửi — được worker (`execute_request`) đổi thành mặc định của
+   **acc mẹ của đơn**; Designer có option riêng (`users.printerval_designer_option`) thì dùng option đó.
+   Tên thật chọn tay (vd "Nguyễn Thị Thuý Hường - 2D Prin") giữ nguyên; tên không có trong danh sách
+   vẫn fail ngay, không đoán. Acc mẹ mới chỉ cần đăng nhập để có danh sách là chia đơn được.
 4. **Nộp bài**: Designer gửi link **và 1–3 ảnh mockup (bắt buộc)**, tạo `ResultVersion`, state
    sang `QC_PENDING`. Admin nộp thay (form nộp bài ở chi tiết đơn) cũng phải gắn 1–3 ảnh mới; menu
    đổi trạng thái không còn chuyển thẳng sang Review cho bất kỳ ai (`PATCH /orders/{id}/state` sang

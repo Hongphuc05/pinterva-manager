@@ -3,6 +3,49 @@ import { X, KeyRound, Check, AlertCircle, Loader2, ArrowRightLeft, Plus, CheckCi
 import { apiFetch } from '../api/client'
 import { usePlatform } from '../auth/PlatformContext'
 
+type DesignerOptions = { designers: string[]; default_designer: string | null }
+
+/** Which Printerval Designer "Mặc định" means on the active mother account (Chia đơn nhanh, assign dropdowns). */
+function DefaultDesignerPicker() {
+  const [options, setOptions] = useState<DesignerOptions | null>(null)
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    apiFetch<DesignerOptions>('/platforms/current/printerval-designers').then(setOptions).catch(() => setOptions(null))
+  }, [])
+
+  if (!options) return null
+  if (options.designers.length === 0) {
+    return <p className="mt-1.5 text-[10px] text-amber-700">Chưa có danh sách Designer Printerval: đăng nhập / cập nhật cookie acc này để tải.</p>
+  }
+  return (
+    <label className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+      Designer Printerval mặc định:
+      <select
+        value={options.default_designer || ''}
+        onChange={async (event) => {
+          try {
+            const next = await apiFetch<DesignerOptions>('/platforms/current/default-printerval-designer', {
+              method: 'PUT',
+              body: JSON.stringify({ designer: event.target.value }),
+            })
+            setOptions(next)
+            setMessage('Đã lưu')
+          } catch (caught: any) {
+            setMessage(caught?.message || 'Không lưu được')
+          }
+        }}
+        className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
+      >
+        {options.designers.map((designer) => (
+          <option key={designer} value={designer}>{designer}</option>
+        ))}
+      </select>
+      {message && <span className="text-emerald-700">{message}</span>}
+    </label>
+  )
+}
+
 export type PlatformSettingsModalProps = {
   isOpen: boolean
   onClose: () => void
@@ -199,6 +242,7 @@ export function PlatformSettingsModal({ isOpen, onClose }: PlatformSettingsModal
                         {p.team_outsource && (
                           <p className="text-[10px] text-slate-400">Team Outsource: <span className="font-semibold text-slate-600">{p.team_outsource}</span></p>
                         )}
+                        {isCurrent && <DefaultDesignerPicker />}
                       </div>
 
                       <div className="flex items-center gap-1.5">
