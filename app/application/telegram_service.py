@@ -703,7 +703,12 @@ def notify_designer_payment(
 # =========================================================================
 
 def _get_admin_chat_ids(session: Session, platform_id: uuid.UUID | None = None) -> list[str]:
-    """Get telegram_chat_ids of all active admins."""
+    """Get telegram_chat_ids of all active admins.
+
+    An Admin works across every mother account (one Telegram link for all), so ``platform_id`` no
+    longer narrows the list: each message names its account instead (``_platform_line``). Until
+    28/11 it did, and every Admin being on the first account meant no one heard of trangca's Fixes.
+    """
     query = (
         session.query(User.telegram_chat_id)
         .filter(
@@ -713,9 +718,13 @@ def _get_admin_chat_ids(session: Session, platform_id: uuid.UUID | None = None) 
             User.telegram_notifications_enabled.is_(True),
         )
     )
-    if platform_id:
-        query = query.filter((User.platform_id == platform_id) | (User.platform_id.is_(None)))
     return [cid for (cid,) in query.all() if cid]
+
+
+def _platform_line(session: Session, platform_id: uuid.UUID | None) -> str:
+    """First line of a message for accounts that see several mother accounts: which one it is about."""
+    platform = session.get(Platform, platform_id) if platform_id else None
+    return f"🏢 <b>{html.escape(platform.name)}</b>\n" if platform and platform.name else ""
 
 
 def _normalize_text(text: str | None) -> str:
@@ -851,6 +860,7 @@ def notify_admin_new_fix(session: Session, order_id: uuid.UUID) -> bool:
         },
     )
 
+    text = _platform_line(session, order.platform_id) + text
     thumb = order.thumbnail_url or (order.product_image_urls[0] if order.product_image_urls else None)
     deliveries = []
     for cid in chat_ids:
@@ -892,6 +902,7 @@ def notify_admin_review_submitted(
             "submission_link": order.note_outsource or "Chưa có link",
         },
     )
+    text = _platform_line(session, order.platform_id) + text
     for cid in chat_ids:
         send_message(cid, text)
     return True
@@ -955,6 +966,7 @@ def notify_admin_deadline_overdue_by_designer(session: Session, orders: list[Ord
                 "admin_deadline_overdue",
                 {"designer_name": designer_name, "order_count": len(designer_orders)},
             )
+        text = _platform_line(session, platform_id) + text
         markup = None
         action = None
         if designer_id:
@@ -1009,6 +1021,7 @@ def notify_admin_missing_template(session: Session, order_id: uuid.UUID, designe
             "deadline": format_vietnam_time(order.deadline_tacahu),
         },
     )
+    text = _platform_line(session, order.platform_id) + text
     for cid in chat_ids:
         send_message(cid, text)
     return True
@@ -1044,6 +1057,7 @@ def notify_admin_excessive_fix(
             "designer_name": display_designer,
         },
     )
+    text = _platform_line(session, order.platform_id) + text
     for cid in chat_ids:
         send_message(cid, text)
     return True

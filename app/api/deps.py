@@ -93,10 +93,11 @@ def get_current_platform_id(
 ) -> uuid.UUID:
     from app.adapters.db.models import Platform
 
-    # The browser controls this header, so only an administrator may select a
-    # workspace with it. Operational accounts are always scoped by their row.
+    # The browser controls this header, so only the roles that work across mother accounts may
+    # select a workspace with it: Admin, and Support (duplicate checks of every account, 28/11/2026).
+    # Designer and Accountant accounts are always scoped by their row.
     header_platform_id = request.headers.get("X-Platform-Id")
-    if header_platform_id and user.role == "admin":
+    if header_platform_id and user.role in ("admin", "support"):
         try:
             parsed_id = uuid.UUID(header_platform_id)
             target_plat = db.get(Platform, parsed_id)

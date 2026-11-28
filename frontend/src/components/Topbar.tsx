@@ -19,7 +19,7 @@ interface TopbarProps {
 
 export function Topbar({ onOpenNavigation }: TopbarProps) {
   const { user, logout } = useAuth()
-  const { activePlatform } = usePlatform()
+  const { activePlatform, platforms, setActivePlatform } = usePlatform()
   const navigate = useNavigate()
   const location = useLocation()
   const [refreshing, setRefreshing] = useState(false)
@@ -215,7 +215,27 @@ export function Topbar({ onOpenNavigation }: TopbarProps) {
 
       {/* Action Controls */}
       <div className="flex shrink-0 items-center gap-1 sm:gap-2 xl:gap-3">
-        {(user.role === 'admin' || user.role === 'support') && (
+        {user.role === 'support' && (
+          <label
+            className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-1.5 text-xs font-semibold text-[#0052CC] shadow-2xs"
+            title="Acc mẹ đang kiểm tra trùng"
+          >
+            <span className="hidden sm:inline">Acc Mẹ:</span>
+            <select
+              value={activePlatform?.id || ''}
+              onChange={(e) => {
+                const next = platforms.find((p) => p.id === e.target.value)
+                if (next) setActivePlatform(next)
+              }}
+              className="max-w-[11rem] cursor-pointer rounded border border-blue-100 bg-white px-2 py-0.5 font-bold text-slate-800 outline-none"
+            >
+              {platforms.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {user.role === 'admin' && (
           <button
             onClick={() => user.role === 'admin' ? setShowSettingsModal(true) : null}
             className={`hidden items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-1.5 text-xs font-semibold text-[#0052CC] shadow-2xs transition-all xl:flex ${user.role === 'admin' ? 'cursor-pointer hover:bg-blue-100/80' : 'cursor-default'}`}

@@ -1006,7 +1006,8 @@ def test_support_is_told_how_many_new_waiting_orders_a_crawl_brought(db_session,
     assert sent == 1  # only the linked account
     chat, text = send.call_args.args
     assert chat == CHAT_ID
-    assert "<b>2</b> đơn mới ở Waiting" in text and "/check" in text and "<b>2</b> đơn chưa kiểm tra" in text
+    assert "<b>2</b> đơn mới ở Waiting" in text and "/check" in text and "<b>2</b> đơn của acc này chưa kiểm tra" in text
+    assert text.startswith(f"🏢 <b>{setup.platform.name}</b>")  # Support works for every account: say which
     button = send.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0]
     assert button["text"].endswith("Claim lô này") and button["callback_data"].startswith("scclaim:")
 

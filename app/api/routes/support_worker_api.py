@@ -117,7 +117,7 @@ def device_revoke(
     db: Session = Depends(get_db),
 ):
     device = db.get(SupportWorkerDevice, device_id)
-    if device is None or device.platform_id != platform_id:
+    if device is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy máy")
     if device.user_id != user.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Chỉ tài khoản đã cho phép máy này mới dừng được nó")

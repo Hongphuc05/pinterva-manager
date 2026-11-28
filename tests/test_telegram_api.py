@@ -662,3 +662,59 @@ def test_an_ordinary_fix_goes_straight_to_the_note_choice_on_telegram(client, db
         client.post("/api/telegram/webhook", json={"callback_query": {
             "id": "c1", "data": "appfix:tpl_app_token", "from": {"id": 444555}}})
     assert "Ghi chú Admin" in _sent_texts(send)[0]
+
+
+def test_support_check_asks_per_mother_account_and_queues_the_one_pressed(client: TestClient, db_session):
+    """Support works for every account (28/11/2026): /check counts each and has one "Có" per account."""
+    first = Platform(name="Acc Mẹ: một", account_username="mot@print.com", is_active=True)
+    second = Platform(name="Acc Mẹ: hai", account_username="hai@print.com", is_active=True)
+    db_session.add_all([first, second])
+    db_session.flush()
+    support = User(username="support-multi", full_name="Support Multi", role="support",
+                   password_hash=hash_password("pass"), telegram_chat_id="776655", active=True, platform_id=first.id)
+    db_session.add(support)
+    for platform, codes in ((first, ["DJ-M1"]), (second, ["DJ-M2", "DJ-M3"])):
+        for code in codes:
+            db_session.add(Order(external_order_id=code, platform_id=platform.id, state=OrderState.WAITING.value,
+                                 duplicate_check_status="uncheck", work_domain="standard"))
+    db_session.commit()
+
+    with (
+        patch("app.api.routes.telegram_api.get_settings",
+              return_value=SimpleNamespace(support_compare_enabled=True, telegram_webhook_secret=None)),
+        patch("app.api.routes.telegram_api.send_message", return_value={"message_id": 701}) as send_message,
+        patch("app.api.routes.telegram_api.clear_message_keyboard"),
+    ):
+        client.post("/api/telegram/webhook",
+                    json={"message": {"chat": {"id": 776655}, "from": {"id": 776655}, "text": "/check"}})
+        prompt = next(call for call in send_message.call_args_list if "reply_markup" in call.kwargs)
+        assert "Acc Mẹ: một</b>: <b>1</b>" in prompt.args[1] and "Acc Mẹ: hai</b>: <b>2</b>" in prompt.args[1]
+        rows = prompt.kwargs["reply_markup"]["inline_keyboard"]
+        labels = [row[0]["text"] for row in rows]
+        assert "✅ Kiểm tra Acc Mẹ: hai (2)" in labels and labels[-1] == "❌ Không"
+        second_yes = next(row[0]["callback_data"] for row in rows if "hai" in row[0]["text"])
+
+        client.post("/api/telegram/webhook",
+                    json={"callback_query": {"id": "cb-multi", "data": second_yes, "from": {"id": 776655}}})
+
+    job = db_session.query(SupportCompareJob).one()
+    assert job.platform_id == second.id and job.requested_count == 2  # the account pressed, not the Support's own
+    statuses = {a.status for a in db_session.query(TelegramActionLog).filter(
+        TelegramActionLog.action_type.in_(("SUPPORT_COMPARE_CHECK_YES", "SUPPORT_COMPARE_CHECK_NO")))}
+    assert statuses == {"executed", "superseded"}  # one press closes every other button
+
+
+def test_admin_alerts_reach_every_admin_and_name_the_mother_account(db_session):
+    """Every Admin sat on the first account, so trangca's Fixes reached no one before 28/11/2026."""
+    from app.application.telegram_service import _get_admin_chat_ids, _platform_line
+
+    home = Platform(name="Acc Mẹ: home", account_username="home@print.com", is_active=True)
+    trangca = Platform(name="Acc Mẹ: trangca", account_username="tc@print.com", is_active=True)
+    db_session.add_all([home, trangca])
+    db_session.flush()
+    db_session.add(User(username="admin-home", full_name="A", role="admin", password_hash=hash_password("p"),
+                        telegram_chat_id="445566", telegram_notifications_enabled=True, active=True, platform_id=home.id))
+    db_session.commit()
+
+    assert "445566" in _get_admin_chat_ids(db_session, trangca.id)
+    assert _platform_line(db_session, trangca.id) == "🏢 <b>Acc Mẹ: trangca</b>\n"

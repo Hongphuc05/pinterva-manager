@@ -403,27 +403,28 @@ def test_admin_can_bind_a_legacy_operational_user_to_current_platform(client, db
     assert response.json()["platform_id"] == str(platform.id)
 
 
-def test_support_cannot_switch_workspace_with_a_browser_header(client, db_session):
+def test_support_switches_mother_account_and_a_designer_cannot(client, db_session):
+    """Support checks duplicates of every mother account (28/11/2026); a Designer stays on its own."""
     first = Platform(name="First", account_username="first@printerval.com")
     second = Platform(name="Second", account_username="second@printerval.com")
     db_session.add_all([first, second])
     db_session.flush()
-    support = User(
-        username="scoped_support",
-        full_name="Scoped Support",
-        role="support",
-        password_hash=hash_password("pass123"),
-        platform_id=first.id,
-    )
-    db_session.add(support)
+    for username, role in (("scoped_support", "support"), ("scoped_designer", "designer")):
+        db_session.add(User(username=username, full_name=username, role=role,
+                            password_hash=hash_password("pass123"), platform_id=first.id))
     db_session.commit()
 
     _, token = _login(client, db_session, "support", "scoped_support")
     headers = {"Authorization": f"Bearer {token}", "X-Platform-Id": str(second.id)}
+    assert client.get("/api/platforms/current", headers=headers).json()["id"] == str(second.id)
+    listed = client.get("/api/platforms", headers=headers)
+    assert listed.status_code == 200
+    assert {p["id"] for p in listed.json()} >= {str(first.id), str(second.id)}
+    assert all(p["team_outsource"] is None and "printerval" not in p["account_username"] for p in listed.json())
 
-    current = client.get("/api/platforms/current", headers=headers)
-    assert current.status_code == 200
-    assert current.json()["id"] == str(first.id)
+    _, token = _login(client, db_session, "designer", "scoped_designer")
+    headers = {"Authorization": f"Bearer {token}", "X-Platform-Id": str(second.id)}
+    assert client.get("/api/platforms/current", headers=headers).json()["id"] == str(first.id)
     assert client.get("/api/platforms", headers=headers).status_code == 403
 
 

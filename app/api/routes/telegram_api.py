@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.adapters.db.models import (
     Assignment,
     Order,
+    Platform,
     TelegramActionLog,
     TelegramFixConversation,
     User,
@@ -70,17 +71,17 @@ from app.application.support_compare import (
     CALLBACK_REJECT_PREFIX as SUPPORT_COMPARE_CALLBACK_REJECT,
 )
 from app.application.support_compare import (
+    active_platforms as support_active_platforms,
+)
+from app.application.support_compare import (
     claim_new_orders,
     count_handleable_orders,
     count_support_unchecked_orders,
     create_support_compare_job,
     execute_support_duplicate_decision,
     handle_unchecked_orders,
-    new_support_check_actions,
-    new_support_handle_actions,
+    new_support_prompt,
     supersede_support_check_siblings,
-    support_check_keyboard,
-    support_handle_keyboard,
     withdraw_decided_pair_from_other_supports,
 )
 from app.application.telegram_service import (
@@ -276,39 +277,39 @@ def _start_support_confirmation(db: Session, chat_id: str, kind: str) -> None:
     if support_user is None:
         send_message(chat_id, "⚠️ Lệnh này chỉ dành cho tài khoản Support đã liên kết với Telegram.")
         return
-    if support_user.platform_id is None:
-        send_message(chat_id, "⚠️ Tài khoản Support chưa được gắn platform.")
-        return
     if not get_settings().support_compare_enabled:
         send_message(chat_id, "⚠️ Chức năng kiểm tra trùng đang tắt trên hệ thống.")
         return
 
-    if kind == "check":
-        order_count = count_support_unchecked_orders(db, platform_id=support_user.platform_id)
-        empty_text = (
-            "📋 Hiện tại có <b>0</b> đơn mới cần kiểm tra trong tab <b>Chưa kiểm tra</b>. "
+    # Support works for every mother account: count each, ask per account.
+    count = count_support_unchecked_orders if kind == "check" else count_handleable_orders
+    counts = [
+        (platform.id, platform.name or "Acc mẹ", n)
+        for platform in support_active_platforms(db)
+        if (n := count(db, platform_id=platform.id)) > 0
+    ]
+    if not counts:
+        send_message(chat_id, (
+            "📋 Hiện tại có <b>0</b> đơn mới cần kiểm tra trong tab <b>Chưa kiểm tra</b> ở mọi acc mẹ. "
             "Không có gì để kiểm tra."
-        )
-        new_actions, keyboard = new_support_check_actions, support_check_keyboard
+        ) if kind == "check" else (
+            "📋 Hiện tại có <b>0</b> đơn đã kiểm tra mà không thấy trùng ở mọi acc mẹ. Không có gì để chuyển."
+        ))
+        return
+    lines = "\n".join(f"🏢 <b>{html.escape(name)}</b>: <b>{n}</b> đơn" for _, name, n in counts)
+    if kind == "check":
         prompt_text = (
-            f"📋 Hiện tại có <b>{order_count}</b> đơn mới trong tab "
-            "<b>Chưa kiểm tra</b> chưa được so sánh.\n"
-            "Bạn có muốn xếp các đơn này vào hàng đợi kiểm tra trùng không?"
+            f"📋 Đơn mới trong tab <b>Chưa kiểm tra</b> chưa được so sánh:\n{lines}\n"
+            + ("Bạn có muốn xếp các đơn này vào hàng đợi kiểm tra trùng không?" if len(counts) == 1
+               else "Chọn acc mẹ muốn xếp vào hàng đợi kiểm tra trùng (mỗi lần một acc).")
         )
     else:
-        order_count = count_handleable_orders(db, platform_id=support_user.platform_id)
-        empty_text = (
-            "📋 Hiện tại có <b>0</b> đơn đã kiểm tra mà không thấy trùng. Không có gì để chuyển."
-        )
-        new_actions, keyboard = new_support_handle_actions, support_handle_keyboard
         prompt_text = (
-            f"📋 Có <b>{order_count}</b> đơn đã kiểm tra nhưng không thấy trùng "
-            "(hoặc bạn đã chọn <i>Model sai</i>) đang ở tab <b>Chưa kiểm tra</b>.\n"
-            "Chuyển toàn bộ sang <b>Không trùng lặp</b>?"
+            "📋 Đơn đã kiểm tra nhưng không thấy trùng (hoặc bạn đã chọn <i>Model sai</i>) đang ở tab "
+            f"<b>Chưa kiểm tra</b>:\n{lines}\n"
+            + ("Chuyển toàn bộ sang <b>Không trùng lặp</b>?" if len(counts) == 1
+               else "Chọn acc mẹ muốn chuyển toàn bộ sang <b>Không trùng lặp</b> (mỗi lần một acc).")
         )
-    if order_count == 0:
-        send_message(chat_id, empty_text)
-        return
 
     stale_message_ids: dict[int, None] = {}
     for action in (
@@ -326,26 +327,23 @@ def _start_support_confirmation(db: Session, chat_id: str, kind: str) -> None:
         if payload.get("message_id") is not None:
             stale_message_ids[int(payload["message_id"])] = None
 
-    yes_action, no_action = new_actions(
-        platform_id=support_user.platform_id, chat_id=chat_id, order_count=order_count
-    )
-    db.add_all([yes_action, no_action])
+    actions, keyboard = new_support_prompt(kind, chat_id=chat_id, counts=counts)
+    db.add_all(actions)
     db.commit()
     if stale_message_ids:
         delete_messages(chat_id, list(stale_message_ids))
     try:
-        prompt = send_message(
-            chat_id, prompt_text, reply_markup=keyboard(yes_action.callback_token, no_action.callback_token)
-        )
+        prompt = send_message(chat_id, prompt_text, reply_markup=keyboard)
     except Exception:
         logger.exception("failed to send Support /%s confirmation to %s", kind, chat_id)
         prompt = None
     if prompt is None:
-        yes_action.status = no_action.status = "failed"
+        for action in actions:
+            action.status = "failed"
         db.commit()
         return
     message_id = prompt.get("message_id") if isinstance(prompt, dict) else None
-    for action in (yes_action, no_action):
+    for action in actions:
         action.payload = {**(action.payload or {}), "message_id": message_id}
     db.commit()
 
@@ -850,9 +848,13 @@ async def api_telegram_webhook(
             if str(payload.get("chat_id") or "") != user_chat_id:
                 logger.warning("Support /check callback chat mismatch for action %s", action_log.id)
                 return {"ok": True}
-            if str(payload.get("platform_id") or "") != str(support_user.platform_id):
-                send_message(user_chat_id, "⚠️ Platform của tài khoản Support đã thay đổi. Hãy gửi lại /check.")
-                return {"ok": True}
+            # The account this button is for (Support works for every active mother account).
+            prompt_platform = None
+            if payload.get("platform_id"):
+                prompt_platform = db.get(Platform, uuid.UUID(str(payload["platform_id"])))
+                if prompt_platform is None or not prompt_platform.is_active:
+                    send_message(user_chat_id, "⚠️ Acc mẹ này không còn hoạt động. Hãy gửi lại lệnh.")
+                    return {"ok": True}
 
             if prefix in (SUPPORT_COMPARE_CALLBACK_CHECK_NO, SUPPORT_COMPARE_CALLBACK_HANDLE_NO):
                 action_log.status = "executed"
@@ -866,11 +868,13 @@ async def api_telegram_webhook(
                 send_message(user_chat_id, "✅ Đã hủy.")
                 return {"ok": True}
 
+            if prompt_platform is None:  # a "Có" always names its account
+                _reply_to_stale_button(callback_query, user_chat_id)
+                return {"ok": True}
+
             if prefix == SUPPORT_COMPARE_CALLBACK_HANDLE_YES:
                 try:
-                    handled = handle_unchecked_orders(
-                        db, actor=support_user, platform_id=support_user.platform_id
-                    )
+                    handled = handle_unchecked_orders(db, actor=support_user, platform_id=prompt_platform.id)
                 except Exception:
                     db.rollback()
                     logger.exception("failed to run Support /handle for %s", user_chat_id)
@@ -886,14 +890,15 @@ async def api_telegram_webhook(
                     clear_message_keyboard(user_chat_id, int(message_id))
                 send_message(
                     user_chat_id,
-                    f"✅ Đã chuyển <b>{handled}</b> đơn sang <b>Không trùng lặp</b>.",
+                    f"✅ Đã chuyển <b>{handled}</b> đơn của <b>{html.escape(prompt_platform.name or '')}</b>"
+                    " sang <b>Không trùng lặp</b>.",
                 )
                 return {"ok": True}
 
             try:
                 job = create_support_compare_job(
                     db,
-                    platform_id=support_user.platform_id,
+                    platform_id=prompt_platform.id,
                     requested_by_id=support_user.id,
                     chat_id=user_chat_id,
                 )

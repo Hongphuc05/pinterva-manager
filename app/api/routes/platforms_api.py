@@ -8,13 +8,19 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.adapters.db.models import Platform, User
-from app.api.deps import get_current_platform_id, get_current_user, get_db, require_role
+from app.api.deps import (
+    get_current_platform_id,
+    get_current_user,
+    get_db,
+    require_any_role,
+    require_role,
+)
 from app.application.platform_credentials import (
     PlatformCredentialsError,
     verify_and_save_platform_credentials,
 )
 from app.application.sanitization import sanitize_platform_for_designer
-from app.domain.access import ROLE_ADMIN
+from app.domain.access import ROLE_ADMIN, ROLE_SUPPORT
 
 router = APIRouter(prefix="/platforms", tags=["platforms"])
 
@@ -53,10 +59,13 @@ class PlatformCredentialsOut(BaseModel):
 @router.get("", response_model=list[PlatformOut])
 def list_platforms(
     db: Session = Depends(get_db),
-    user: User = Depends(require_role("admin")),
+    user: User = Depends(require_any_role(ROLE_ADMIN, ROLE_SUPPORT)),
 ):
+    """Active mother accounts to switch between: Admin, and Support (duplicate checks of every account)."""
     platforms = db.query(Platform).filter(Platform.is_active == True).order_by(Platform.created_at.asc()).all()  # noqa: E712
-    return platforms
+    if user.role == ROLE_ADMIN:
+        return platforms
+    return [sanitize_platform_for_designer(PlatformOut.model_validate(p)) for p in platforms]
 
 
 @router.get("/current", response_model=PlatformOut)

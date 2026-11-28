@@ -463,7 +463,6 @@ def _telegram_admins(db: Session, platform_id: uuid.UUID) -> list[User]:
             User.role == ROLE_ADMIN,
             User.active.is_(True),
             User.telegram_chat_id.isnot(None),
-            (User.platform_id == platform_id) | (User.platform_id.is_(None)),
         )
         .order_by(User.full_name, User.username)
         .all()

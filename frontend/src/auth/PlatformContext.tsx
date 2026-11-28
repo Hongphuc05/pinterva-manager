@@ -39,7 +39,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!user) return
     setIsLoading(true)
     try {
-      if (isAdmin) {
+      // Admin and Support work across mother accounts and pick one; other roles have exactly one.
+      if (isAdmin || user.role === 'support') {
         const list = await apiFetch<Platform[]>('/platforms')
         if (Array.isArray(list)) {
           setPlatforms(list)

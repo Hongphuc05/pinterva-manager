@@ -60,7 +60,7 @@ việc trả lương thật).
 5 role hiện có trong `users.role` (`app/domain/access.py`): `admin`, `support`,
 `designer`, `designer-trello`, `accountant`. Mỗi user thuộc một `platform_id`; **mọi
 query/command order phải scope theo platform** — không tin `X-Platform-Id` từ client cho
-role không phải admin.
+role khác `admin`/`support` (hai role này làm việc xuyên acc mẹ, xem `access-and-privacy.md`).
 
 | Role | Phạm vi chính |
 |---|---|

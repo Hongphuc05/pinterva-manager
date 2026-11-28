@@ -257,7 +257,6 @@ def claim_work(
     now = _now()
     search = (
         _claimable(session.query(SupportSearchJob), SupportSearchJob, now)
-        .filter(SupportSearchJob.platform_id == device.platform_id)
         .order_by(SupportSearchJob.created_at.asc())
         .with_for_update(skip_locked=True)
         .first()
@@ -273,7 +272,6 @@ def claim_work(
 
     job = (
         _claimable(session.query(SupportCompareJob), SupportCompareJob, now)
-        .filter(SupportCompareJob.platform_id == device.platform_id)
         .order_by(SupportCompareJob.created_at.asc(), SupportCompareJob.id.asc())
         .with_for_update(skip_locked=True)
         .first()
@@ -790,7 +788,6 @@ def queue_overview(session: Session, platform_id: uuid.UUID) -> dict[str, Any]:
     devices = (
         session.query(SupportWorkerDevice)
         .filter(
-            SupportWorkerDevice.platform_id == platform_id,
             SupportWorkerDevice.status == "approved",
             SupportWorkerDevice.expires_at > now,
         )

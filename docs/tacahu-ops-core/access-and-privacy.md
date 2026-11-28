@@ -24,6 +24,13 @@ phải enforce role + platform + assignment ở backend.
 ## Admin và Support
 
 - Admin có toàn quyền theo platform; một số endpoint quản lý platform/user là admin-only.
+- **Admin và Support làm việc xuyên acc mẹ** (từ 28/11/2026): `X-Platform-Id` được nhận cho hai role
+  này (mọi acc mẹ đang hoạt động); Designer, Designer Trello và Kế toán luôn theo `users.platform_id`.
+  Support đổi acc mẹ bằng dropdown "Acc Mẹ" trên thanh trên (`GET /platforms`, bản đã sanitize, không
+  có team/credential); mọi phạm vi bên dưới là **của acc mẹ đang chọn**. Telegram Admin (báo Fix, quá
+  hạn, thiếu template, Fix nhiều lần, review) gửi cho **mọi** Admin đã nối bot, dòng đầu ghi tên acc
+  mẹ; trước đây lọc theo `users.platform_id` nên đơn trangca không tới ai. Máy Support (agent so ảnh)
+  là một pool chung: nhận job/search của mọi acc mẹ; kho ảnh so trùng vốn đã dùng chung.
 - Support chỉ thấy đơn `Waiting` và `Doing` của platform mình, và chỉ gắn tag được cho đơn còn
   `Waiting` (bao gồm các state legacy tương đương), trên web lẫn qua nút Telegram. Đơn chưa gắn tag
   mà Admin đã chia cho designer nằm ở tab `Đang làm`, chỉ xem. Đơn designer đã nộp bài
@@ -42,10 +49,12 @@ phải enforce role + platform + assignment ở backend.
   top-1, kèm mã/tên hai đơn và hai nút **Trùng**/**Không trùng**. Callback gọi cùng command
   backend như web, ghi actor/version/audit, với cùng giới hạn: order đã được chia cho designer bị
   từ chối kèm thông báo. Quyền quyết định không nằm trong nội dung Telegram.
-- Support có thể gửi `/check` trong chat riêng với bot để đếm các order **Chưa kiểm tra** của
-  đúng platform mình được gắn. Bot chỉ tạo job sau khi Support bấm **Có, bắt đầu**; token nút
-  có hạn dùng, khóa theo chat/platform và không mở quyền cho tài khoản khác. Bấm **Không** chỉ
-  hủy yêu cầu, không đổi trạng thái order.
+- Tin "Có N đơn mới ở Waiting" gửi **mọi** Support đã nối bot, dòng đầu ghi tên acc mẹ của lô.
+- Support có thể gửi `/check` (hoặc `/handle`) trong chat riêng với bot: bot đếm theo **từng acc mẹ**
+  và có một nút **Có** cho mỗi acc còn đơn (một acc thì vẫn là **Có, bắt đầu**), cộng một nút
+  **Không**; mỗi lần bấm xử lý đúng một acc. Bot chỉ tạo job sau khi bấm Có; token nút có hạn dùng,
+  khóa theo chat + acc mẹ ghi trong nút, bấm một nút đóng các nút còn lại. Bấm **Không** chỉ hủy
+  yêu cầu, không đổi trạng thái order.
 
 ## Tỷ lệ Fix của Designer
 

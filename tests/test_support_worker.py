@@ -620,3 +620,19 @@ def test_another_support_can_take_over_when_the_hosting_machine_is_gone(client, 
     hosts = {h["machine_name"]: h for h in client.get("/api/support-worker/queue", headers=_auth(other)).json()["hosts"]}
     assert hosts["Machine-B"]["state"] == "busy" and hosts["Machine-B"]["owner"] == "Support B"
     assert hosts["Machine-A"]["state"] == "offline"  # still listed until it expires or is stopped
+
+
+def test_a_support_machine_takes_the_jobs_of_every_mother_account(client, ctx, db_session):
+    """The machines are one pool (28/11/2026): a machine granted on one account computes for the other."""
+    other = Platform(name="Other pool", account_username="pool@print.com", is_active=True)
+    db_session.add(other)
+    db_session.flush()
+    order = Order(external_order_id="DJ-POOL", platform_id=other.id, state="WAITING",
+                  duplicate_check_status="uncheck", work_domain="standard",
+                  thumbnail_url="https://example.test/p.png", product_name="P")
+    db_session.add(order)
+    db_session.add(SupportCompareJob(platform_id=other.id, requested_by_id=ctx.support.id, chat_id="1", requested_count=1))
+    db_session.commit()
+
+    claimed = _claim(client, _pair(client, ctx.support))
+    assert claimed["kind"] == "job" and [o["external_order_id"] for o in claimed["job"]["orders"]] == ["DJ-POOL"]

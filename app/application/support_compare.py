@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.adapters.db.models import (
     Order,
+    Platform,
     SupportCompareCandidate,
     SupportCompareItem,
     SupportCompareJob,
@@ -268,81 +269,39 @@ def notify_completed_support_compare_jobs(session: Session, *, limit: int = 20) 
     return notified
 
 
-def _new_confirm_actions(
-    yes_type: str,
-    no_type: str,
-    *,
-    platform_id: uuid.UUID,
-    chat_id: str,
-    order_count: int,
-) -> tuple[TelegramActionLog, TelegramActionLog]:
-    """Create the two opaque callback records for a yes/no confirmation prompt."""
+def new_support_prompt(
+    kind: str, *, chat_id: str, counts: list[tuple[uuid.UUID, str, int]]
+) -> tuple[list[TelegramActionLog], dict]:
+    """/check or /handle over several mother accounts: one "Có" per account that has orders, one
+    "Không", all one request (pressing any closes the others). ``counts``: (platform id, name, orders)."""
+    yes_type, no_type, yes_prefix, no_prefix = (
+        (ACTION_CHECK_YES, ACTION_CHECK_NO, CALLBACK_CHECK_YES_PREFIX, CALLBACK_CHECK_NO_PREFIX)
+        if kind == "check"
+        else (ACTION_HANDLE_YES, ACTION_HANDLE_NO, CALLBACK_HANDLE_YES_PREFIX, CALLBACK_HANDLE_NO_PREFIX)
+    )
     request_id = str(uuid.uuid4())
-    payload = {
-        "chat_id": chat_id,
-        "platform_id": str(platform_id),
-        "order_count": order_count,
-        "request_id": request_id,
-    }
     expires_at = datetime.now(UTC) + ACTION_EXPIRY
-    return tuple(  # type: ignore[return-value]
-        TelegramActionLog(
+
+    def action(action_type: str, platform_id: uuid.UUID | None, order_count: int) -> TelegramActionLog:
+        return TelegramActionLog(
             order_id=None,
             action_type=action_type,
             callback_token=secrets.token_urlsafe(16),
-            payload=payload.copy(),
+            payload={"chat_id": chat_id, "platform_id": str(platform_id) if platform_id else None,
+                     "order_count": order_count, "request_id": request_id},
             expires_at=expires_at,
         )
-        for action_type in (yes_type, no_type)
-    )
 
-
-def new_support_check_actions(
-    *,
-    platform_id: uuid.UUID,
-    chat_id: str,
-    order_count: int,
-) -> tuple[TelegramActionLog, TelegramActionLog]:
-    """Callback records for a /check confirmation prompt."""
-    return _new_confirm_actions(
-        ACTION_CHECK_YES, ACTION_CHECK_NO,
-        platform_id=platform_id, chat_id=chat_id, order_count=order_count,
-    )
-
-
-def new_support_handle_actions(
-    *,
-    platform_id: uuid.UUID,
-    chat_id: str,
-    order_count: int,
-) -> tuple[TelegramActionLog, TelegramActionLog]:
-    """Callback records for a /handle confirmation prompt."""
-    return _new_confirm_actions(
-        ACTION_HANDLE_YES, ACTION_HANDLE_NO,
-        platform_id=platform_id, chat_id=chat_id, order_count=order_count,
-    )
-
-
-def support_handle_keyboard(yes_token: str, no_token: str) -> dict:
-    return {
-        "inline_keyboard": [
-            [
-                {"text": "✅ Có, chuyển hết", "callback_data": f"{CALLBACK_HANDLE_YES_PREFIX}:{yes_token}"},
-                {"text": "❌ Không", "callback_data": f"{CALLBACK_HANDLE_NO_PREFIX}:{no_token}"},
-            ]
-        ]
-    }
-
-
-def support_check_keyboard(yes_token: str, no_token: str) -> dict:
-    return {
-        "inline_keyboard": [
-            [
-                {"text": "✅ Có, bắt đầu", "callback_data": f"{CALLBACK_CHECK_YES_PREFIX}:{yes_token}"},
-                {"text": "❌ Không", "callback_data": f"{CALLBACK_CHECK_NO_PREFIX}:{no_token}"},
-            ]
-        ]
-    }
+    yes = [(action(yes_type, pid, n), name, n) for pid, name, n in counts]
+    no = action(no_type, None, sum(n for _, _, n in counts))
+    verb = "Kiểm tra" if kind == "check" else "Chuyển"
+    if len(yes) == 1:
+        labels = ["✅ Có, bắt đầu" if kind == "check" else "✅ Có, chuyển hết"]
+    else:
+        labels = [f"✅ {verb} {name} ({n})" for _, name, n in yes]
+    rows = [[{"text": label, "callback_data": f"{yes_prefix}:{a.callback_token}"}] for (a, _, _), label in zip(yes, labels)]
+    rows.append([{"text": "❌ Không", "callback_data": f"{no_prefix}:{no.callback_token}"}])
+    return [a for a, _, _ in yes] + [no], {"inline_keyboard": rows}
 
 
 def supersede_support_check_siblings(session: Session, action_log: TelegramActionLog) -> None:
@@ -366,7 +325,8 @@ def supersede_support_check_siblings(session: Session, action_log: TelegramActio
 
 
 def _support_recipients(session: Session, platform_id: uuid.UUID) -> list[User]:
-    """Return active Support Telegram accounts scoped to the source platform."""
+    """Return active Support Telegram accounts. Support checks duplicates for every mother account
+    (it switches account on the web), so ``platform_id`` does not narrow the list; messages name it."""
     return (
         session.query(User)
         .filter(
@@ -374,11 +334,19 @@ def _support_recipients(session: Session, platform_id: uuid.UUID) -> list[User]:
             User.active.is_(True),
             User.telegram_chat_id.isnot(None),
             User.telegram_notifications_enabled.is_(True),
-            (User.platform_id == platform_id) | (User.platform_id.is_(None)),
         )
         .order_by(User.id)
         .all()
     )
+
+
+def platform_name(session: Session, platform_id: uuid.UUID | None) -> str:
+    platform = session.get(Platform, platform_id) if platform_id else None
+    return (platform.name if platform and platform.name else None) or "Acc mẹ chưa đặt tên"
+
+
+def active_platforms(session: Session) -> list[Platform]:
+    return session.query(Platform).filter(Platform.is_active.is_(True)).order_by(Platform.created_at.asc()).all()
 
 
 def claim_keyboard(token: str) -> dict:
@@ -398,11 +366,12 @@ def notify_support_new_waiting_orders(session: Session, *, platform_id: uuid.UUI
         recipients = _support_recipients(session, platform_id)
         if not recipients:
             return 0
-        text = f"📥 Có <b>{added}</b> đơn mới ở Waiting vừa được quét về."
+        name = escape(platform_name(session, platform_id))
+        text = f"🏢 <b>{name}</b>\n📥 Có <b>{added}</b> đơn mới ở Waiting vừa được quét về."
         if get_settings().support_compare_enabled:
             unchecked = count_support_unchecked_orders(session, platform_id=platform_id)
             text += (
-                f"\nHiện có <b>{unchecked}</b> đơn chưa kiểm tra trùng."
+                f"\nHiện có <b>{unchecked}</b> đơn của acc này chưa kiểm tra trùng."
                 "\nGõ /check để kiểm tra trùng."
             )
         claim_id = str(uuid.uuid4())
@@ -474,7 +443,10 @@ def claim_new_orders(session: Session, *, action_log: TelegramActionLog, actor: 
 
     name = actor.full_name or actor.username
     count = int(payload.get("order_count") or 0)
-    notice = f"✅ <b>{escape(name)}</b> đã nhận lô <b>{count}</b> đơn mới."
+    account = platform_name(session, uuid.UUID(str(payload["platform_id"]))) if payload.get("platform_id") else None
+    notice = f"✅ <b>{escape(name)}</b> đã nhận lô <b>{count}</b> đơn mới" + (
+        f" của <b>{escape(account)}</b>." if account else "."
+    )
     for sibling in siblings:
         chat = str((sibling.payload or {}).get("chat_id") or "")
         message_id = (sibling.payload or {}).get("message_id")
@@ -945,7 +917,7 @@ def execute_support_duplicate_decision(
         raise ValueError("Candidate này chưa được Support chọn trên trang Duyệt trùng")
     if order.platform_id != item.platform_id:
         raise ValueError("Candidate không cùng platform với order")
-    if actor.platform_id is not None and actor.platform_id != item.platform_id:
+    if actor.role not in (ROLE_ADMIN, ROLE_SUPPORT) and actor.platform_id != item.platform_id:
         raise ValueError("Tài khoản không thuộc platform của đơn này")
 
     candidate.decision_status = decision_status
