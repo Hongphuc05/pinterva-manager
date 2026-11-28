@@ -512,3 +512,30 @@ def test_two_platforms_may_reuse_the_same_username_and_login_still_resolves_corr
     assert login_a.status_code == 200 and login_a.json()["id"] == res_a.json()["id"]
     assert login_b.status_code == 200 and login_b.json()["id"] == res_b.json()["id"]
     assert client.post("/api/login", json={"username": "support1", "password": "wrong"}).status_code == 401
+
+
+def test_support_sees_the_orders_of_the_mother_account_it_switched_to(client, db_session):
+    """29/11: support2 switched to trangca and saw the first account's tabs (Admin saw 56 there)."""
+    from app.adapters.db.models import Order
+
+    home = Platform(name="Home acc", account_username="home@printerval.com")
+    other = Platform(name="Other acc", account_username="other@printerval.com")
+    db_session.add_all([home, other])
+    db_session.flush()
+    db_session.add(User(username="switching_support", full_name="S", role="support",
+                        password_hash=hash_password("pass123"), platform_id=home.id))
+    db_session.add(Order(external_order_id="DJ-OTHER-1", platform_id=other.id, state="OPEN",
+                         printerval_status="waiting", duplicate_check_status="uncheck", work_domain="standard"))
+    db_session.add(Order(external_order_id="DJ-OTHER-2", platform_id=other.id, state="DONE",
+                         duplicate_check_status="uncheck", work_domain="standard"))
+    db_session.add(Order(external_order_id="DJ-HOME-1", platform_id=home.id, state="WAITING",
+                         duplicate_check_status="uncheck", work_domain="standard"))
+    db_session.commit()
+
+    _, token = _login(client, db_session, "support", "switching_support")
+    headers = {"Authorization": f"Bearer {token}", "X-Platform-Id": str(other.id)}
+    page = client.get("/api/orders/page", params={"tab": "all"}, headers=headers).json()
+    assert [o["external_order_id"] for o in page["items"]] == ["DJ-OTHER-1"]
+    assert page["submitted_count"] == 1
+    order_id = page["items"][0]["id"]
+    assert client.get(f"/api/orders/{order_id}", headers=headers).status_code == 200

@@ -108,8 +108,8 @@ def test_support_finance_is_scoped_to_own_classification_count(client, db_sessio
         "/api/finance/stats",
         headers={
             "Authorization": f"Bearer {support_token}",
-            # A Support account must not be able to widen its scope with this header.
-            "X-Platform-Id": str(other_platform.id),
+            # Support works across mother accounts: the account picked scopes the figures (28/11/2026).
+            "X-Platform-Id": str(platform.id),
         },
     )
 

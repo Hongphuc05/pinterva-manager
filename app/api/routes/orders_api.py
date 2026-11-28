@@ -1066,8 +1066,8 @@ def api_orders_list(
     out_list = _summarize_orders(db, user, orders)
 
     submitted_count = (
-        count_support_submitted_orders(db, user.platform_id)
-        if user.role == ROLE_SUPPORT and user.platform_id
+        count_support_submitted_orders(db, platform_id)
+        if user.role == ROLE_SUPPORT
         else None
     )
     return OrdersListResponse(orders=out_list, submitted_count=submitted_count)
@@ -1160,8 +1160,8 @@ def api_orders_page(
     return {
         "items": _summarize_orders(db, user, rows),
         "submitted_count": (
-            count_support_submitted_orders(db, user.platform_id)
-            if user.role == ROLE_SUPPORT and user.platform_id
+            count_support_submitted_orders(db, platform_id)
+            if user.role == ROLE_SUPPORT
             else None
         ),
         "total": total,
@@ -1793,14 +1793,15 @@ def api_download_order_work_note_attachment(
 
 @router.get("/orders/{order_id}", response_model=OrderDetailResponse)
 def api_order_detail(
-    order_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    order_id: str, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
     order = get_order_detail_for_user(
         db,
         user,
         order_id,
         allow_shared_trello=user.role == ROLE_DESIGNER_TRELLO,
-        platform_id=user.platform_id,
+        # Support: the mother account it picked; everyone else: their own (Admin unchanged).
+        platform_id=get_current_platform_id(request, user, db) if user.role == ROLE_SUPPORT else user.platform_id,
     )
     if order is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
@@ -3390,12 +3391,8 @@ def api_get_orders_history(
     )
 
     if user.role == ROLE_SUPPORT:
-        if user.platform_id is None:
-            return OrderHistoryListResponse(
-                items=[], total=0, page=page, page_size=page_size, total_pages=1
-            )
         query = query.filter(
-            Order.platform_id == user.platform_id,
+            Order.platform_id == get_current_platform_id(request, user, db),
             Order.state.in_(SUPPORT_CLASSIFICATION_STATES),
         )
     else:

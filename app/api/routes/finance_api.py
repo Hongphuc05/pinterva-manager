@@ -351,14 +351,8 @@ def get_finance_stats(
 ):
     p_uuid = None
     if user.role == ROLE_SUPPORT:
-        # Support accounts are permanently scoped to their assigned platform;
-        # never trust a browser-supplied X-Platform-Id for this role.
-        if user.platform_id is None:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                "Tài khoản Support chưa được gán vào Acc Mẹ Printerval.",
-            )
-        p_uuid = user.platform_id
+        # Support works across mother accounts: the one it picked (validated like an Admin's choice).
+        p_uuid = get_current_platform_id(request, user, db)
     else:
         header_platform_id = request.headers.get("X-Platform-Id")
         if header_platform_id and header_platform_id != "ALL":

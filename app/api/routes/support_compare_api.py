@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.adapters.db.models import User
-from app.api.deps import get_db, require_role
+from app.api.deps import get_current_platform_id, get_db, require_role
 from app.application.support_compare import (
     count_handleable_orders,
     count_support_unchecked_orders,
@@ -38,27 +40,27 @@ class SupportCompareHandleOut(BaseModel):
 @router.get("/support-compare/status", response_model=SupportCompareStatusOut)
 def api_support_compare_status(
     user: User = Depends(require_role(ROLE_SUPPORT)),
+    platform_id: uuid.UUID = Depends(get_current_platform_id),
     db: Session = Depends(get_db),
 ):
-    if user.platform_id is None or not get_settings().support_compare_enabled:
+    if not get_settings().support_compare_enabled:
         return SupportCompareStatusOut(enabled=False, new_orders=0, handleable_orders=0)
     return SupportCompareStatusOut(
         enabled=True,
-        new_orders=count_support_unchecked_orders(db, platform_id=user.platform_id),
-        handleable_orders=count_handleable_orders(db, platform_id=user.platform_id),
+        new_orders=count_support_unchecked_orders(db, platform_id=platform_id),
+        handleable_orders=count_handleable_orders(db, platform_id=platform_id),
     )
 
 
 @router.post("/support-compare/check", response_model=SupportCompareCheckOut)
 def api_support_compare_check(
     user: User = Depends(require_role(ROLE_SUPPORT)),
+    platform_id: uuid.UUID = Depends(get_current_platform_id),
     db: Session = Depends(get_db),
 ):
     """Queue the never-compared orders for the local worker (Telegram /check → Có)."""
     if not get_settings().support_compare_enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, "Chức năng kiểm tra trùng đang tắt trên hệ thống.")
-    if user.platform_id is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Tài khoản Support chưa được gắn platform.")
     if not user.telegram_chat_id:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -66,7 +68,7 @@ def api_support_compare_check(
         )
     job = create_support_compare_job(
         db,
-        platform_id=user.platform_id,
+        platform_id=platform_id,
         requested_by_id=user.id,
         chat_id=str(user.telegram_chat_id),
     )
@@ -79,14 +81,13 @@ def api_support_compare_check(
 @router.post("/support-compare/handle", response_model=SupportCompareHandleOut)
 def api_support_compare_handle(
     user: User = Depends(require_role(ROLE_SUPPORT)),
+    platform_id: uuid.UUID = Depends(get_current_platform_id),
     db: Session = Depends(get_db),
 ):
     """Move compared orders with no duplicate found to Không trùng lặp (Telegram /handle → Có)."""
     if not get_settings().support_compare_enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, "Chức năng kiểm tra trùng đang tắt trên hệ thống.")
-    if user.platform_id is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Tài khoản Support chưa được gắn platform.")
-    handled = handle_unchecked_orders(db, actor=user, platform_id=user.platform_id)
+    handled = handle_unchecked_orders(db, actor=user, platform_id=platform_id)
     if handled == 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "Không có đơn nào để chuyển.")
     return SupportCompareHandleOut(handled_count=handled)

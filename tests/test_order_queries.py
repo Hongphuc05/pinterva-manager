@@ -123,7 +123,9 @@ def test_support_sees_only_waiting_and_doing_orders_in_own_platform(db_session):
     assert get_order_detail_for_user(db_session, support, str(classified_duplicate.id)) is classified_duplicate
     assert get_order_detail_for_user(db_session, support, str(classified_review.id)) is None
     assert get_order_detail_for_user(db_session, support, str(classified_done.id)) is None
-    assert get_order_detail_for_user(db_session, support, str(other_waiting.id)) is None
+    # Support works across mother accounts: the route passes the account it picked.
+    assert get_order_detail_for_user(db_session, support, str(other_waiting.id), platform_id=platform.id) is None
+    assert get_order_detail_for_user(db_session, support, str(other_waiting.id), platform_id=other_platform.id) is other_waiting
 
 
 def test_get_order_detail_for_user_designer_cannot_view_unassigned_order(db_session):

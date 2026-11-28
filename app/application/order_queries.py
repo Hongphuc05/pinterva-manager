@@ -97,9 +97,11 @@ def visible_orders_query(
     query = session.query(Order)
 
     if user.role == ROLE_SUPPORT:
-        if user.platform_id is None:
+        # Support works on the mother account it picked (resolved by get_current_platform_id).
+        support_platform = platform_id or user.platform_id
+        if support_platform is None:
             return None
-        query = query.filter(Order.platform_id == user.platform_id)
+        query = query.filter(Order.platform_id == support_platform)
         query = query.filter(Order.state.in_(SUPPORT_VISIBLE_STATES))
     elif platform_id:
         query = query.filter(Order.platform_id == platform_id)
@@ -246,7 +248,7 @@ def get_order_detail_for_user(
     if order is None:
         return None
 
-    if user.role == ROLE_SUPPORT and order.platform_id != user.platform_id:
+    if user.role == ROLE_SUPPORT and platform_id is not None and order.platform_id != platform_id:
         return None
 
     if user.role in (ROLE_DESIGNER, ROLE_DESIGNER_TRELLO) and is_unreleased_fix(order):
