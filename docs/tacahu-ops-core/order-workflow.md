@@ -4,7 +4,8 @@
 
 - `admin`: quản trị platform, user, phân loại/phân công, state, Fix, tài chính và audit.
 - `support`: gắn tag trùng/không trùng cho đơn còn `Waiting` và xem/duyệt danh sách bài nộp;
-  không có quyền Admin tổng quát. Support thấy mọi đơn `Waiting` và `Doing` của platform, chia
+  không có quyền Admin tổng quát; chuyển qua lại mọi acc mẹ đang hoạt động bằng dropdown "Acc Mẹ"
+  (từ 28/11/2026). Support thấy mọi đơn `Waiting` và `Doing` của acc mẹ đang chọn, chia
   thành bốn tab không chồng nhau (xem [architecture.md](architecture.md)); đơn Admin đã chia cho
   designer mà chưa gắn tag nằm ở tab `Đang làm` và chỉ xem. Đơn designer đã nộp bài không còn hiện
   với Support.

@@ -31,7 +31,7 @@ phải enforce role + platform + assignment ở backend.
   hạn, thiếu template, Fix nhiều lần, review) gửi cho **mọi** Admin đã nối bot, dòng đầu ghi tên acc
   mẹ; trước đây lọc theo `users.platform_id` nên đơn trangca không tới ai. Máy Support (agent so ảnh)
   là một pool chung: nhận job/search của mọi acc mẹ; kho ảnh so trùng vốn đã dùng chung.
-- Support chỉ thấy đơn `Waiting` và `Doing` của platform mình, và chỉ gắn tag được cho đơn còn
+- Support chỉ thấy đơn `Waiting` và `Doing` của acc mẹ đang chọn, và chỉ gắn tag được cho đơn còn
   `Waiting` (bao gồm các state legacy tương đương), trên web lẫn qua nút Telegram. Đơn chưa gắn tag
   mà Admin đã chia cho designer nằm ở tab `Đang làm`, chỉ xem. Đơn designer đã nộp bài
   (Review/Fix/Done) bị backend loại khỏi danh sách và trả 404 ở trang chi tiết; Support chỉ nhận

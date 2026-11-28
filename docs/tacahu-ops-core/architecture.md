@@ -43,6 +43,11 @@ trong template.
 Các thay đổi mapping/mode/template được ghi vào `telegram_configuration_audits`. Callback Fix của
 Admin vẫn dùng chat riêng hiện hành và các state/approval vẫn do API/PostgreSQL quyết định.
 
+Admin và Support làm việc **xuyên acc mẹ** với một lần nối bot: tin cho Admin (`_get_admin_chat_ids`)
+và tin lô mới cho Support gửi cho mọi tài khoản role đó, không lọc theo `users.platform_id`; dòng đầu
+tin ghi tên acc mẹ (`🏢 <tên>`). Nút Telegram mang acc mẹ của nó trong payload (vd `/check` có một nút
+**Có** cho mỗi acc), không suy ra từ acc của người bấm.
+
 ### Support duplicate-image comparison
 
 `support_compare_image/dup-compare/agent.py` là process duy nhất sở hữu runtime Hugging Face
@@ -56,12 +61,11 @@ máy này** trên chính máy đó (agent tự gọi `POST /support-worker/self/
 trong process giữa các job; production VPS không cài `torch`, `transformers` hay tải checkpoint.
 
 **Một máy chạy cho cả nhóm:** chỉ cần một máy bật Docker và một tài khoản Support đăng nhập trên máy đó
-bấm **Cho phép**. Agent claim job của **cả platform**, nên các tài khoản Support khác không cần chạy
+bấm **Cho phép**. Agent claim job của **mọi acc mẹ** (pool máy chung từ 28/11/2026), nên các tài khoản Support khác không cần chạy
 Docker hay cấp quyền gì thêm: họ tạo job (`/check`), xem hàng đợi và thao tác bình thường. Mỗi request
 của agent kèm header `X-Agent-Info` (loại máy cpu/mps/cuda, pha tải pool/so sánh, tiến độ), server lưu
 vào `worker_devices.agent_info` sau khi lọc theo danh sách field cho phép, và `GET
-/support-worker/queue` trả `hosts` (tên máy, tài khoản chủ máy, trạng thái, tiến độ) cho mọi Support
-cùng platform. Máy chạy miễn là agent còn online: không cần chủ máy mở web hay còn đăng nhập. Chỉ chủ
+/support-worker/queue` trả `hosts` (tên máy, tài khoản chủ máy, trạng thái, tiến độ) cho mọi Support. Máy chạy miễn là agent còn online: không cần chủ máy mở web hay còn đăng nhập. Chỉ chủ
 máy (hoặc chính máy đó) dừng được; API `devices/{id}/revoke` từ chối tài khoản khác. Khi dừng, hết hạn
 hoặc agent im quá 60 giây thì máy rời trạng thái chạy trong danh sách `hosts`.
 

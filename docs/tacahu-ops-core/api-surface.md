@@ -62,8 +62,10 @@ vì callback duplicate chỉ xác thực chat riêng.
 ### Hàng đợi so sánh ảnh
 
 - `GET /support-worker/queue` (Support): `waiting_jobs`, `jobs`, `machines` (đếm) và `hosts` — các máy đang
-  được cho phép của platform kèm tài khoản chủ máy, trạng thái (`idle`/`busy`/`paused`/`offline`), loại
-  máy và tiến độ tự báo của agent. Mọi tài khoản Support cùng platform thấy như nhau.
+  được cho phép (một pool chung cho mọi acc mẹ) kèm tài khoản chủ máy, trạng thái (`idle`/`busy`/`paused`/`offline`),
+  loại máy và tiến độ tự báo của agent; `jobs` là job của acc mẹ đang chọn. Mọi Support thấy như nhau.
+- `GET /platforms` (Admin, Support): acc mẹ đang hoạt động để đổi workspace; bản của Support đã sanitize
+  (không team/credential). Support và Admin gửi `X-Platform-Id` để chọn acc; role khác bị bỏ qua header.
 - Agent gửi `X-Agent-Info` trên mọi request; server bỏ qua field lạ hoặc sai kiểu.
 - `GET /support-compare/status`, `POST /support-compare/check`, `POST /support-compare/handle` (Support):
   cùng thao tác với lệnh Telegram `/check` và `/handle` → **Có**. `/check` xếp các đơn chưa từng so sánh vào một

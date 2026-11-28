@@ -65,13 +65,14 @@ notifier chạy.
 Luồng vận hành một lô (ví dụ 100 order admin vừa crawl về Waiting):
 
 **Thông báo lô mới (trước bước 1):** mỗi lần Admin quét đơn (Quét Đơn Print) mà có đơn mới ở Waiting
-   (`added_waiting` > 0), bot gửi **một tin** cho các Support đã liên kết Telegram của platform: số
-   đơn mới, số đơn chưa kiểm tra và nhắc gõ `/check`, kèm nút **Claim**. Support nào bấm trước thì
+   (`added_waiting` > 0), bot gửi **một tin** cho **mọi** Support đã liên kết Telegram, dòng đầu ghi
+   tên acc mẹ của lô: số đơn mới, số đơn chưa kiểm tra và nhắc gõ `/check`, kèm nút **Claim**. Support nào bấm trước thì
    nhận lô: nút biến mất ở mọi tin và cả nhóm nhận thêm "Support A đã nhận lô N đơn mới". Claim chỉ
    là phối hợp, không tự chạy `/check`. Lỗi Telegram không làm hỏng lượt quét.
 
-1. Support gõ `/check` (hoặc bấm **Kiểm tra trùng (N)** trên web). Bot báo số order chưa từng được
-   so sánh và chưa nằm trong job nào rồi hỏi **Có**/**Không**. Gõ lại `/check` hoặc `/handle` sẽ
+1. Support gõ `/check` (hoặc bấm **Kiểm tra trùng (N)** trên web, theo acc mẹ đang chọn). Bot báo số
+   order chưa từng được so sánh và chưa nằm trong job nào **theo từng acc mẹ**, mỗi acc còn đơn một nút
+   **Có** (một acc thì "Có, bắt đầu"), và **Không**. Gõ lại `/check` hoặc `/handle` sẽ
    thay prompt còn chờ trước đó.
 2. Bấm **Có**: tạo **một job** với danh sách đơn được chốt lúc đó (mỗi lần bấm Có là một job; nhiều
    job có thể cùng chờ, mỗi đơn chỉ thuộc một job). Xem ở trang **Hàng đợi** trên web: số job đang
@@ -98,7 +99,7 @@ Luồng vận hành một lô (ví dụ 100 order admin vừa crawl về Waiting
 
 Mỗi order chỉ được so sánh một lần; order đã có kết quả không được đưa vào `/check` lần sau. Order
 lỗi được thử lại. Mọi ảnh, tin nhắn và màn hình đều kèm mã đơn. Hàng đợi và khu vực Quản lý trùng lặp chỉ dành
-cho role Support (Admin không dùng), giới hạn theo platform của tài khoản và không bao giờ ghi vào
+cho role Support (Admin không dùng), giới hạn theo acc mẹ đang chọn (dropdown "Acc Mẹ") và không bao giờ ghi vào
 `public.orders`. Support hủy job đang chờ ở mục Lịch sử job của khu vực ẩn.
 
 Weight fine-tune ở phase 2 phải có `MODEL_VERSION` riêng. Nếu đổi dimension, preprocessing hoặc
