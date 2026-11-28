@@ -11,7 +11,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.adapters.db.models import TelegramConfigurationAudit, TelegramMessageTemplate, User
+from app.adapters.db.models import (
+    Platform,
+    TelegramConfigurationAudit,
+    TelegramMessageTemplate,
+    User,
+)
 from app.api.deps import get_current_platform_id, get_db, require_role
 from app.application.telegram_service import (
     DEFAULT_TELEGRAM_TEMPLATES,
@@ -70,6 +75,21 @@ class TelegramOverviewOut(BaseModel):
 
 class GroupChatRequest(BaseModel):
     group_chat_id: str = Field(min_length=1, max_length=64)
+    # The Admin picked this group from the existing ones and confirmed adding the account to it.
+    share_confirmed: bool = False
+
+
+class GroupMemberOut(BaseModel):
+    user_id: str
+    username: str
+    full_name: str
+    platform_name: str | None
+
+
+class ExistingGroupOut(BaseModel):
+    group_chat_id: str
+    title: str | None
+    members: list[GroupMemberOut]
 
 
 class DeliveryModeRequest(BaseModel):
@@ -224,6 +244,33 @@ def get_telegram_admin_overview(
     )
 
 
+@router.get("/groups", response_model=list[ExistingGroupOut])
+def list_existing_groups(
+    current_admin: User = Depends(require_role(ROLE_ADMIN)),
+    db: Session = Depends(get_db),
+):
+    """Verified groups already in use on any mother account, with the accounts they serve: the Admin
+    adds an account of another mother account to one of them by hand."""
+    names = {p.id: p.name for p in db.query(Platform).all()}
+    users = (
+        db.query(User)
+        .filter(User.telegram_group_chat_id.isnot(None), User.telegram_group_verified.is_(True))
+        .order_by(User.telegram_group_title, User.username)
+        .all()
+    )
+    groups: dict[str, ExistingGroupOut] = {}
+    for user in users:
+        group = groups.setdefault(
+            user.telegram_group_chat_id,
+            ExistingGroupOut(group_chat_id=user.telegram_group_chat_id, title=user.telegram_group_title, members=[]),
+        )
+        group.members.append(GroupMemberOut(
+            user_id=str(user.id), username=user.username, full_name=user.full_name or user.username,
+            platform_name=names.get(user.platform_id),
+        ))
+    return sorted(groups.values(), key=lambda g: (g.title or "").lower())
+
+
 @router.put("/designers/{user_id}/group", response_model=TelegramDesignerOut)
 def save_designer_group_chat(
     user_id: str,
@@ -248,13 +295,14 @@ def save_designer_group_chat(
         .with_for_update()
         .all()
     )
+    # Anyone else: only when the Admin picked the group from the existing ones and confirmed it.
     strangers = [u for u in others if not (target.telegram_chat_id and u.telegram_chat_id == target.telegram_chat_id)]
-    if strangers:
+    if strangers and not payload.share_confirmed:
         owner = strangers[0]
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            f"Group này đang gắn cho tài khoản {owner.full_name or owner.username} ({owner.username}). Chỉ dùng chung "
-            "group được khi các tài khoản là cùng một người: đã kết nối cùng một Telegram cá nhân với bot.",
+            f"Group này đang gắn cho tài khoản {owner.full_name or owner.username} ({owner.username}). Muốn thêm "
+            "tài khoản này vào cùng group, hãy chọn group trong mục \"Thêm vào group có sẵn\" và xác nhận.",
         )
     sibling = next((u for u in others if u.telegram_group_verified), None)
 
@@ -270,9 +318,10 @@ def save_designer_group_chat(
         db,
         actor_id=current_admin.id,
         target_user_id=target.id,
-        action_type="SET_DESIGNER_GROUP_CHAT",
+        action_type="SHARE_DESIGNER_GROUP_CHAT" if others else "SET_DESIGNER_GROUP_CHAT",
         before=before,
-        after=_designer_snapshot(target),
+        after={**_designer_snapshot(target), "shared_with": [str(u.id) for u in others]} if others
+        else _designer_snapshot(target),
     )
     try:
         db.commit()

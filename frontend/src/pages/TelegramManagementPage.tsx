@@ -24,6 +24,12 @@ import {
 
 type DeliveryMode = 'private' | 'group'
 
+type ExistingGroup = {
+  group_chat_id: string
+  title: string | null
+  members: { user_id: string; username: string; full_name: string; platform_name: string | null }[]
+}
+
 type TelegramDesigner = {
   id: string
   username: string
@@ -98,6 +104,7 @@ export function TelegramManagementPage() {
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [groupDrafts, setGroupDrafts] = useState<Record<string, string>>({})
+  const [existingGroups, setExistingGroups] = useState<ExistingGroup[]>([])
   const [busyDesigner, setBusyDesigner] = useState<Record<string, string>>({})
   const [selectedTemplateKey, setSelectedTemplateKey] = useState('')
   const [templateDraft, setTemplateDraft] = useState('')
@@ -110,7 +117,36 @@ export function TelegramManagementPage() {
 
   useEffect(() => {
     void loadData()
+    void loadExistingGroups()
   }, [])
+
+  async function loadExistingGroups() {
+    try {
+      setExistingGroups(await apiFetch<ExistingGroup[]>('/telegram/admin/groups'))
+    } catch {
+      setExistingGroups([])
+    }
+  }
+
+  /** Admin adds this account (any mother account) to a group already used elsewhere. */
+  async function joinExistingGroup(designer: TelegramDesigner, group: ExistingGroup) {
+    const users = group.members.map((m) => `${m.full_name} (${m.platform_name || 'acc mẹ ?'})`).join(', ')
+    if (!window.confirm(`Thêm ${designer.full_name} (${designer.username}) vào group "${group.title || group.group_chat_id}"?\n\nGroup đang dùng cho: ${users}.\nTin của các tài khoản này sẽ cùng gửi vào group đó.`)) return
+    setBusy(designer.id, 'save')
+    try {
+      const updated = await apiFetch<TelegramDesigner>(`/telegram/admin/designers/${designer.id}/group`, {
+        method: 'PUT',
+        body: JSON.stringify({ group_chat_id: group.group_chat_id, share_confirmed: true }),
+      })
+      replaceDesigner(updated)
+      void loadExistingGroups()
+      showToast(`Đã thêm ${designer.full_name} vào group ${group.title || group.group_chat_id}. Chọn chế độ gửi "Group chat" nếu muốn gửi vào group.`, 'success')
+    } catch (caught) {
+      showToast(caught instanceof ApiError ? caught.message : 'Không thể thêm vào group.', 'error')
+    } finally {
+      setBusy(designer.id, null)
+    }
+  }
 
   useEffect(() => {
     if (!selectedTemplate) return
@@ -425,6 +461,25 @@ export function TelegramManagementPage() {
                                   {designer.group_configured && <button type="button" onClick={() => void clearGroup(designer)} disabled={Boolean(busy)} className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100 disabled:opacity-50" title="Xóa mapping group"><Trash2 className="h-3 w-3" /></button>}
                                 </div>
                                 {designer.group_last_error && <p className="mt-1 max-w-[320px] text-[10px] font-medium text-red-600">{designer.group_last_error}</p>}
+                                {existingGroups.some((g) => g.group_chat_id !== designer.group_chat_id) && (
+                                  <select
+                                    aria-label={`Thêm ${designer.username} vào group có sẵn`}
+                                    value=""
+                                    disabled={Boolean(busy)}
+                                    onChange={(event) => {
+                                      const group = existingGroups.find((g) => g.group_chat_id === event.target.value)
+                                      if (group) void joinExistingGroup(designer, group)
+                                    }}
+                                    className="mt-2 block max-w-[320px] rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] text-slate-700 outline-none focus:border-[#0052CC] disabled:opacity-50"
+                                  >
+                                    <option value="">Thêm vào group có sẵn…</option>
+                                    {existingGroups.filter((g) => g.group_chat_id !== designer.group_chat_id).map((g) => (
+                                      <option key={g.group_chat_id} value={g.group_chat_id}>
+                                        {(g.title || g.group_chat_id)} — {g.members.map((m) => m.username).join(', ')}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
                               </>
                             )}
                           </td>

@@ -59,6 +59,13 @@ Các path vẫn giữ tên `designers` để tương thích client cũ, nhưng `
 tra trong tập recipient gồm `designer`, `designer-trello` và `support`. Support group bị từ chối
 vì callback duplicate chỉ xác thực chat riêng.
 
+### Telegram group dùng chung (Admin)
+
+- `GET /telegram/admin/groups`: group đã xác thực ở mọi acc mẹ, mỗi group kèm `members` (username, tên, acc mẹ).
+- `PUT /telegram/admin/designers/{id}/group` `{group_chat_id, share_confirmed?}`: `share_confirmed: true` khi
+  Admin chọn group có sẵn để thêm tài khoản (kể cả acc mẹ khác) vào; không có thì group đang dùng cho
+  người khác bị 409.
+
 ### Hàng đợi so sánh ảnh
 
 - `GET /support-worker/queue` (Support): `waiting_jobs`, `jobs`, `machines` (đếm) và `hosts` — các máy đang

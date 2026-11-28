@@ -401,3 +401,37 @@ def test_one_persons_accounts_on_two_mother_accounts_share_one_group(client: Tes
     refused = client.put(f"/api/telegram/admin/designers/{stranger.id}/group", headers=headers,
                          json={"group_chat_id": "-1004004004"})
     assert refused.status_code == 409 and "thuong" in refused.json()["detail"]
+
+
+def test_admin_adds_an_account_of_another_mother_account_to_an_existing_group(client: TestClient, db_session):
+    """The Admin picks a group already used on the first account and adds the other account to it by hand."""
+    home, admin = _admin_and_platform(db_session, suffix="join-home")
+    other = Platform(name="Telegram join other", account_username="join-other@example.com", is_active=True)
+    db_session.add(other)
+    db_session.flush()
+    owner = User(username="owner-join", full_name="Chủ group", role="designer", password_hash=hash_password("p"),
+                 platform_id=home.id, telegram_chat_id="private-owner", telegram_group_chat_id="-1005005005",
+                 telegram_group_verified=True, telegram_group_title="Nhóm có sẵn")
+    newcomer = User(username="newcomer-join", full_name="Người mới", role="designer", password_hash=hash_password("p"),
+                    platform_id=other.id)  # no private Telegram linked: the Admin vouches for it
+    db_session.add_all([owner, newcomer])
+    db_session.commit()
+
+    groups = client.get("/api/telegram/admin/groups", headers=_auth(admin)).json()
+    listed = next(g for g in groups if g["group_chat_id"] == "-1005005005")
+    assert listed["title"] == "Nhóm có sẵn" and [m["username"] for m in listed["members"]] == ["owner-join"]
+    assert listed["members"][0]["platform_name"] == home.name
+
+    headers = {**_auth(admin), "X-Platform-Id": str(other.id)}
+    url = f"/api/telegram/admin/designers/{newcomer.id}/group"
+    assert client.put(url, headers=headers, json={"group_chat_id": "-1005005005"}).status_code == 409  # typed by hand
+    joined = client.put(url, headers=headers, json={"group_chat_id": "-1005005005", "share_confirmed": True})
+    assert joined.status_code == 200, joined.text
+    db_session.refresh(newcomer)
+    assert newcomer.telegram_group_verified and newcomer.telegram_group_title == "Nhóm có sẵn"
+    audit = db_session.query(TelegramConfigurationAudit).filter(
+        TelegramConfigurationAudit.target_user_id == newcomer.id).one()
+    assert audit.action_type == "SHARE_DESIGNER_GROUP_CHAT" and audit.after["shared_with"] == [str(owner.id)]
+
+    designer_headers = _auth(newcomer)
+    assert client.get("/api/telegram/admin/groups", headers=designer_headers).status_code == 403
