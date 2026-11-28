@@ -103,9 +103,15 @@ def _support_tab_condition(tab: str):
         Order.work_domain == "duplicate", Order.duplicate_check_status == "duplicate"
     )
     is_non_duplicate = and_(~is_duplicate, Order.duplicate_check_status == "non_duplicate")
+    # Being worked on: assigned in Tacahu, or Doing on Printerval *with* a Designer there. A Doing job
+    # with no Designer is nobody's yet (trangca's jobs arrive as Doing, 28/11/2026) and still needs the
+    # duplicate check, like the /check count (state only) already treats it.
+    has_printerval_designer = func.lower(func.trim(func.coalesce(Order.printerval_designer, ""))).not_in(
+        ("", "choose designer")
+    )
     in_doing = or_(
         _upper_state().in_(("IN_PROGRESS", "ASSIGNED")),
-        func.upper(func.coalesce(Order.printerval_status, "")) == "DOING",
+        and_(func.upper(func.coalesce(Order.printerval_status, "")) == "DOING", has_printerval_designer),
     )
     untagged = and_(~is_duplicate, ~is_non_duplicate)
     return {

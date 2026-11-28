@@ -539,3 +539,25 @@ def test_support_sees_the_orders_of_the_mother_account_it_switched_to(client, db
     assert page["submitted_count"] == 1
     order_id = page["items"][0]["id"]
     assert client.get(f"/api/orders/{order_id}", headers=headers).status_code == 200
+
+
+def test_a_doing_job_with_no_printerval_designer_waits_for_the_duplicate_check(client, db_session):
+    """trangca's jobs arrive Doing with no Designer: they belong in Chưa kiểm tra, not Đang làm."""
+    from app.adapters.db.models import Order
+
+    platform = Platform(name="Doing acc", account_username="doing@printerval.com")
+    db_session.add(platform)
+    db_session.flush()
+    db_session.add(User(username="doing_support", full_name="S", role="support",
+                        password_hash=hash_password("pass123"), platform_id=platform.id))
+    for code, designer in (("DJ-NOBODY", None), ("DJ-CHOOSE", "Choose designer"), ("DJ-TAKEN", "Nguyễn Thị Huyền Trang")):
+        db_session.add(Order(external_order_id=code, platform_id=platform.id, state="OPEN", printerval_status="doing",
+                             printerval_designer=designer, duplicate_check_status="uncheck", work_domain="standard"))
+    db_session.commit()
+
+    _, token = _login(client, db_session, "support", "doing_support")
+    headers = {"Authorization": f"Bearer {token}"}
+    tab = lambda name: sorted(o["external_order_id"] for o in client.get(  # noqa: E731
+        "/api/orders/page", params={"tab": name}, headers=headers).json()["items"])
+    assert tab("all") == ["DJ-CHOOSE", "DJ-NOBODY"]
+    assert tab("doing") == ["DJ-TAKEN"]
