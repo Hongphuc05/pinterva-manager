@@ -227,13 +227,24 @@ def get_bot_username() -> str:
     return (settings.telegram_bot_username or "").strip().lstrip("@")
 
 
+# httpx logs every request URL at INFO, and a Bot API URL carries the bot token: keep it out of the logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+# Telegram downloads a photo from its URL before answering; a slow CDN took over 10 s (29/11).
+PHOTO_TIMEOUT_SECONDS = 45.0
+
+
 def send_telegram_request(
     endpoint: str,
     payload: dict[str, Any],
     *,
     timeout: float = 10.0,
+    raise_timeout: bool = False,
 ) -> dict[str, Any] | list[Any] | None:
-    """Synchronous HTTP call to Telegram Bot API with graceful error handling."""
+    """Synchronous HTTP call to Telegram Bot API with graceful error handling.
+
+    ``raise_timeout``: a timeout is re-raised instead of returning None, for callers to whom "no answer"
+    (the message may still be delivered) differs from "refused"."""
     settings = get_settings()
     token = settings.telegram_bot_token
     if not token or not token.strip():
@@ -254,6 +265,11 @@ def send_telegram_request(
                 )
                 return None
             return data.get("result")
+    except httpx.TimeoutException:
+        if raise_timeout:
+            raise
+        logger.warning("Telegram API request %s timed out", endpoint)
+        return None
     except Exception as exc:
         logger.warning("Telegram API request %s failed: %s", endpoint, exc)
         return None
@@ -322,8 +338,15 @@ def send_photo(
         payload["caption"] = caption
     if reply_markup:
         payload["reply_markup"] = reply_markup
-    res = send_telegram_request("sendPhoto", payload)
-    # If sending photo fails (e.g. invalid url), fallback to sending as text message
+    try:
+        res = send_telegram_request("sendPhoto", payload, timeout=PHOTO_TIMEOUT_SECONDS, raise_timeout=True)
+    except httpx.TimeoutException:
+        # No answer is not a refusal: Telegram usually still delivers the photo, and sending the text too
+        # gave Designers every new order twice (29/11). ponytail: a photo that never arrives is lost, retry
+        # with the text only if that is ever seen.
+        logger.warning("Telegram sendPhoto to %s timed out; not re-sent as text", chat_id)
+        return None
+    # Refused (e.g. an image Telegram cannot fetch): send it as a text message instead
     if not res and caption:
         return send_message(chat_id, caption, parse_mode=parse_mode, reply_markup=reply_markup)
     return res

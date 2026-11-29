@@ -734,3 +734,30 @@ def test_a_chat_linked_to_two_admin_accounts_gets_each_alert_once(db_session):
     db_session.commit()
 
     assert _get_admin_chat_ids(db_session, platform.id).count("909090") == 1
+
+
+def test_a_photo_that_times_out_is_not_sent_again_as_text(monkeypatch):
+    """29/11: Telegram took over 10 s to fetch the image; the text fallback made every new order arrive twice."""
+    import httpx
+
+    from app.application import telegram_service
+
+    calls = []
+
+    def fake_request(endpoint, payload, **kwargs):
+        calls.append(endpoint)
+        if endpoint == "sendPhoto":
+            if kwargs.get("raise_timeout"):
+                raise httpx.ReadTimeout("The read operation timed out")
+            return None
+        return {"message_id": 1}
+
+    monkeypatch.setattr(telegram_service, "send_telegram_request", fake_request)
+    assert telegram_service.send_photo("1", "https://cdn.test/a.png", caption="Đơn mới") is None
+    assert calls == ["sendPhoto"]  # no text copy: the photo may still arrive
+
+    calls.clear()
+    monkeypatch.setattr(telegram_service, "send_telegram_request",
+                        lambda endpoint, payload, **kw: calls.append(endpoint) or (None if endpoint == "sendPhoto" else {"message_id": 2}))
+    assert telegram_service.send_photo("1", "https://cdn.test/a.png", caption="Đơn mới") == {"message_id": 2}
+    assert calls == ["sendPhoto", "sendMessage"]  # refused for real: the text goes instead
